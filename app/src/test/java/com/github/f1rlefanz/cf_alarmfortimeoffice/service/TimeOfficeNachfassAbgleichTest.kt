@@ -310,7 +310,8 @@ class TimeOfficeNachfassAbgleichTest {
         // Beide Nachfass-Slots auf ihren festen Request-Codes - nichts auf der 6h-Kette.
         verify(umgebung.alarmManager, times(2)).setExactAndAllowWhileIdle(eq(AlarmManager.RTC_WAKEUP), any(), any())
         assertEquals(listOf(8804, 8805), umgebung.gebaut)
-        // cancel der Meldung 2205 - und KEIN anderes cancel (zieheZurueck loeschte den Merker).
+        // cancel der Meldung 2205. Dass dafuer nicht zieheZurueck (loescht den Merker) gerufen wird, haelt
+        // die Quelltext-Pruefung in AbgleichVerdrahtungTest fest.
         verify(umgebung.meldungen).cancel(RufVortagErinnerung.NOTIFICATION_ID)
         assertEquals(2205, RufVortagErinnerung.NOTIFICATION_ID)
     }

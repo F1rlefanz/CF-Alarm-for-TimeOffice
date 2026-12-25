@@ -25,6 +25,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -340,7 +341,12 @@ private fun FensterBlock(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f).then(blass)
             )
-            IconButton(onClick = entferne, enabled = an) {
+            // Gedaempft wie das „×“ der Lichtregel (Prototyp Z. 364: Strichfarbe); gesperrt faerbt Material blasser.
+            IconButton(
+                onClick = entferne,
+                enabled = an,
+                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            ) {
                 Icon(Icons.Default.Close, contentDescription = DimmenTexte.entfernen(nummer))
             }
         }
@@ -443,9 +449,13 @@ internal fun BlockTageWahl(gewaehlt: Set<Blockposition>, an: Boolean, onChip: (B
     }
 }
 
-/** Ein Auswahl-Chip wie in der Tagesleiste (Prototyp `.wchip`): Schrift in Textfarbe, gewaehlt mit rotem Rand. */
+/**
+ * Der Auswahl-Chip der Typ-Seite (Prototyp `.wchip`): Schrift in Textfarbe, gewaehlt mit 2 dp Rand in der
+ * Primaerfarbe. Die einzige Quelle fuer Dimm-Chips UND die Blockpositions-Chips der Tagesleiste, damit beide auf
+ * einer Seite gleich aussehen (#233: die Tagesleiste hatte einen eigenen, duennen Rand in `BrandRedLightMode`).
+ */
 @Composable
-private fun WahlChip(text: String, gewaehlt: Boolean, an: Boolean, onClick: () -> Unit) {
+internal fun WahlChip(text: String, gewaehlt: Boolean, an: Boolean, onClick: () -> Unit) {
     FilterChip(
         selected = gewaehlt,
         onClick = onClick,

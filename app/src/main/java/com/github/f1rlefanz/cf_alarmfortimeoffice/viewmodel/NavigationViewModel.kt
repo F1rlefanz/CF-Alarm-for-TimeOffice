@@ -29,9 +29,10 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
     )
     val navigationState: StateFlow<NavigationState> = _navigationState.asStateFlow()
 
-    // Letzte vergebene Editor-Sitzung (siehe NavigationState.HueRuleConfig.sitzung). nanoTime
-    // als Basis, damit eine nach Prozess-Neustart wiederhergestellte Formular-Ablage keinen
-    // gleichen Schluessel trifft; das +1 garantiert Eindeutigkeit auch bei grober Uhraufloesung.
+    // Letzte vergebene Sitzung von Regel-Editor und Typ-Seite (siehe NavigationState.HueRuleConfig
+    // und TypSeite, Feld sitzung). nanoTime als Basis, damit eine nach Prozess-Neustart
+    // wiederhergestellte Ablage keinen gleichen Schluessel trifft; das +1 garantiert Eindeutigkeit
+    // auch bei grober Uhraufloesung.
     private var letzteSitzung = 0L
 
     private fun neueSitzung(): Long =
@@ -57,17 +58,27 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
             
             is NavigationAction.NavigateToTypSeite -> {
                 Logger.d(LogTags.NAVIGATION, "Shift Config -> Typ-Seite (from ${action.fromTab}, id: ${action.definitionId})")
-                NavigationState.TypSeite(action.definitionId, action.fromTab)
+                NavigationState.TypSeite(action.definitionId, action.fromTab, sitzung = neueSitzung())
             }
 
             is NavigationAction.NavigateToNeuerTyp -> {
                 Logger.d(LogTags.NAVIGATION, "Shift Config -> Typ-Seite, neuer Typ (from ${action.fromTab}, aus Fund: ${action.fundCode != null})")
-                NavigationState.TypSeite(action.vorlage.id, action.fromTab, action.vorlage, action.fundCode)
+                NavigationState.TypSeite(action.vorlage.id, action.fromTab, action.vorlage, action.fundCode, neueSitzung())
             }
 
             is NavigationAction.NavigateToOhneEintragSeite -> {
                 Logger.d(LogTags.NAVIGATION, "Shift Config -> Ohne-Kalendereintrag-Seite (from ${action.fromTab})")
                 NavigationState.OhneEintragSeite(action.fromTab)
+            }
+
+            is NavigationAction.NavigateToTypLichtregel -> {
+                val typId = action.herkunft.definitionId
+                Logger.d(LogTags.NAVIGATION, "Typ-Seite -> Hue Rule Config (typ: $typId, rule: ${action.ruleId})")
+                NavigationState.HueRuleConfig(
+                    zurueckZu = action.herkunft,
+                    ruleId = action.ruleId,
+                    sitzung = neueSitzung()
+                )
             }
 
             // Battery and OEM navigation
@@ -89,11 +100,6 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
             is NavigationAction.NavigateToOEMWarning -> {
                 Logger.d(LogTags.NAVIGATION, "Main -> OEM Warning (${action.oemType}, from ${action.fromTab})")
                 NavigationState.OEMWarning(action.oemType, action.fromTab)
-            }
-            
-            is NavigationAction.NavigateToHueRuleConfig -> {
-                Logger.d(LogTags.NAVIGATION, "Main -> Hue Rule Config (from ${action.fromTab}, rule: ${action.ruleId}, viaSettingsList: ${action.cameFromSettingsList})")
-                NavigationState.HueRuleConfig(action.ruleId, action.fromTab, action.cameFromSettingsList, neueSitzung())
             }
             
             is NavigationAction.NavigateToHueSettings -> {
@@ -152,6 +158,10 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
     fun navigateToOhneEintragSeite(fromTab: MainTab = MainTab.SETTINGS) =
         handleNavigationAction(NavigationAction.NavigateToOhneEintragSeite(fromTab))
 
+    /** Regel-Editor fuer den Typ der gerenderten Seite [herkunft] (#252) - der einzige Weg in den Editor. */
+    fun navigateToTypLichtregel(herkunft: NavigationState.TypSeite, ruleId: String? = null) =
+        handleNavigationAction(NavigationAction.NavigateToTypLichtregel(herkunft, ruleId))
+
     // Battery and OEM navigation convenience methods
     fun navigateToBatteryExemption(fromTab: MainTab = MainTab.HOME) = 
         handleNavigationAction(NavigationAction.NavigateToBatteryExemption(fromTab))
@@ -165,13 +175,6 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
     fun navigateToTimeOfficeHealthCheck(fromTab: MainTab = MainTab.HOME) =
         handleNavigationAction(NavigationAction.NavigateToTimeOfficeHealthCheck(fromTab))
 
-    fun navigateToHueRuleConfig(
-        ruleId: String? = null,
-        fromTab: MainTab = MainTab.HUE,
-        cameFromSettingsList: Boolean = false
-    ) =
-        handleNavigationAction(NavigationAction.NavigateToHueRuleConfig(ruleId, fromTab, cameFromSettingsList))
-    
     fun navigateToHueSettings(fromTab: MainTab = MainTab.HUE) =
         handleNavigationAction(NavigationAction.NavigateToHueSettings(fromTab))
 
@@ -187,9 +190,19 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
         handleNavigationAction(NavigationAction.NavigateBackToMain)
 
     /**
+     * Rueckweg nach dem "Speichern" des Regel-Editors: nur, solange noch [state] angezeigt wird. Am
+     * Typ (#252) kommt der Aufruf erst nach dem Schreiben - wer den Editor bis dahin verlassen hat,
+     * wird nicht zurueckgeholt.
+     */
+    fun navigateBackNachSpeichern(state: NavigationState) {
+        if (_navigationState.value == state) navigateBackFrom(state)
+    }
+
+    /**
      * Zurueck aus [state] - die EINZIGE Aufloesung des Rueckwegs. System-Zurueck (`BackHandler`
-     * in `MainScreen`), der Zurueck-Pfeil des Regel-Editors und dessen "Speichern" rufen alle
-     * hierher; [navigateBackToMain] delegiert mit dem aktuellen Zustand.
+     * in `MainScreen`), der Zurueck-Pfeil des Regel-Editors und dessen "Speichern" (ueber
+     * [navigateBackNachSpeichern]) rufen alle hierher; [navigateBackToMain] delegiert mit dem
+     * aktuellen Zustand.
      *
      * Bis Issue #132 stand der Rueckweg aus den Regel-Editoren DREIMAL im Code
      * (BackHandler, zwei Screen-Lambdas, hier) - mit genau der Gefahr, die v1.22.0 schon einmal
@@ -224,11 +237,11 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
             Logger.d(LogTags.NAVIGATION, "-> Shift Config (${state.returnToTab} tab, aus der Ohne-Kalendereintrag-Seite)")
             return NavigationState.ShiftConfig(state.returnToTab)
         }
-        // HueRuleConfig hat zwei Einstiegspfade (siehe cameFromSettingsList) - ein Zurueck darf
-        // hier NICHT blind zu MainContent aufloesen, sonst ueberspringt der Listen-Pfad HueSettings.
-        if (state is NavigationState.HueRuleConfig && state.cameFromSettingsList) {
-            Logger.d(LogTags.NAVIGATION, "-> Hue Settings (${state.returnToTab} tab, via settings list)")
-            return NavigationState.HueSettings(state.returnToTab)
+        // Regel-Editor (#252): zurueck zu genau der Typ-Seite, aus der er kam (samt sitzung - nur so
+        // findet MainScreen deren Entwurf wieder).
+        if (state is NavigationState.HueRuleConfig) {
+            Logger.d(LogTags.NAVIGATION, "-> Typ-Seite (aus dem Regel-Editor)")
+            return state.zurueckZu
         }
         val returnTab = when (state) {
             is NavigationState.CalendarSelection -> state.returnToTab
@@ -238,7 +251,6 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
             is NavigationState.UnusedAppRestrictions -> state.returnToTab
             is NavigationState.TimeOfficeHealthCheck -> state.returnToTab
             is NavigationState.OEMWarning -> state.returnToTab
-            is NavigationState.HueRuleConfig -> state.returnToTab
             is NavigationState.HueSettings -> state.returnToTab
             is NavigationState.DndSettings -> state.returnToTab
             else -> MainTab.HOME

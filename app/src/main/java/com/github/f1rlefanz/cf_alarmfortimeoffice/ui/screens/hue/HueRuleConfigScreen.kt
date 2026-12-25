@@ -2,10 +2,12 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -35,9 +38,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.R
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueRuleModus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueScheduleRule
-import com.github.f1rlefanz.cf_alarmfortimeoffice.model.waehlbareSchichtNamen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.ErrorMessage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.LoadingScreen
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.SimpleBackTopAppBar
+import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
+import com.github.f1rlefanz.cf_alarmfortimeoffice.util.Logger
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.hue.rememberLocalNetworkPermissionGate
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.AutoOffCard
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.autoAusUrteilText
@@ -47,7 +52,6 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.RuleModeC
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.SonnenaufgangCard
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.RulePreviewCard
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.SceneSelectionCard
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.ShiftPatternCard
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.cards.tageslichtUrteilText
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tageslicht.TageslichtKarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.OrtQuelle
@@ -73,11 +77,17 @@ internal enum class HueRuleConfigNetzAktion { RULE_TEST }
  * Die Karten liegen im Unterpaket `cards/`, geteilte Hilfen in `HueRuleConfigHelpers.kt`.
  * Welche Karten sichtbar sind, entscheidet allein [HueRuleFormState.modus] - die drei
  * Betriebsarten schliessen sich aus, und der Umschalter dafuer ist die [RuleModeCard].
+ *
+ * AM TYP (Umbau #252/#255, SPEC E8): der Editor gilt immer dem gespeicherten Typ [typId] - keine
+ * Schicht-Auswahl, die Vorschau nennt den Typ, und der Editor schliesst erst, wenn die Regel
+ * geschrieben ist. Gibt es den Typ nicht (geloescht, noch nicht angelegt), geht es ohne Speichern
+ * zurueck.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HueRuleConfigScreen(
     ruleId: String?,
+    typId: String,
     hueViewModel: HueViewModel,
     shiftViewModel: ShiftViewModel,
     onNavigateBack: () -> Unit,
@@ -98,6 +108,25 @@ fun HueRuleConfigScreen(
         }
     }
 
+    // Der GESPEICHERTE Typ (#252), nicht der Entwurf der Typ-Seite.
+    val typ = shiftState.currentShiftConfig?.definitions?.firstOrNull { it.id == typId }
+    if (typ == null) {
+        // Erst eine GELESENE Konfiguration sagt, dass es den Typ nicht gibt.
+        val verschwunden = shiftState.currentShiftConfig != null
+        val zurueckAktuell by rememberUpdatedState(onNavigateBack)
+        LaunchedEffect(verschwunden) {
+            if (verschwunden) {
+                Logger.w(LogTags.UI, "Regel-Editor: Typ $typId nicht vorhanden -> zurueck ohne Speichern")
+                zurueckAktuell()
+            }
+        }
+        // Nichts zu bearbeiten: der Pfeil bleibt, damit niemand auf einer leeren Seite festsitzt.
+        Scaffold(topBar = { SimpleBackTopAppBar(title = "", onNavigateBack = onNavigateBack) }) { paddingValues ->
+            Box(modifier = Modifier.fillMaxSize().padding(paddingValues))
+        }
+        return
+    }
+
     // DER gesamte Formularzustand, in einem einzigen rememberSaveable.
     //
     // rememberSaveable und NICHT remember: MainActivity ist weder auf eine Orientierung
@@ -106,7 +135,19 @@ fun HueRuleConfigScreen(
     // waeren alle Eingaben kommentarlos weg, sobald das Geraet beim Tippen gedreht oder abgelegt
     // wird - ebenso bei Prozesstod im Hintergrund und bei "Aktivitaeten nicht behalten".
     var form by rememberSaveable(stateSaver = HueRuleFormStateSaver) {
-        mutableStateOf(HueRuleFormState())
+        // Die Vorbelegung am Typ ist der STARTWERT, kein Effekt: nach Drehen oder der Rueckkehr
+        // vom Standort bleibt die Eingabe.
+        mutableStateOf(anfangsFormular(typ, neueRegel = ruleId == null))
+    }
+    // So lesen Vorschau, Tageslicht, Test und Speichern das Formular: die Schicht ist der Typ.
+    fun gelesen(): HueRuleFormState = form.amTyp(typ)
+    val angezeigt = gelesen()
+    // EINE id je Editor-Sitzung: ein zweiter Tipp auf "Speichern" legt keine zweite Regel an.
+    val neueRegelId = rememberSaveable { HueScheduleRule.generateId() }
+    val listenZustand = rememberLazyListState()
+    // Bei einem Fehlschlag bleibt der Editor offen - die Meldung steht oben in der Liste.
+    LaunchedEffect(uiState.error) {
+        if (uiState.error != null) listenZustand.animateScrollToItem(0)
     }
 
     // Merkt sich, fuer welche Regel das Formular schon einmal aus der gespeicherten Regel gefuellt
@@ -153,8 +194,8 @@ fun HueRuleConfigScreen(
     val wecker by hueViewModel.weckerFuerTageslicht.collectAsStateWithLifecycle()
     // tageslichtStand als Schluessel: er wird bei jedem Fortsetzen neu geladen, damit rechnet auch
     // "jetzt" neu - sonst nennte die Zeile nach langer Pause einen schon verstrichenen Wecker.
-    val naechsteWeckzeit = remember(wecker, form.shiftPattern, tageslichtStand) {
-        hueViewModel.naechsteWeckzeitFuer(form.shiftPattern)
+    val naechsteWeckzeit = remember(wecker, angezeigt.shiftPattern, tageslichtStand) {
+        hueViewModel.naechsteWeckzeitFuer(angezeigt.shiftPattern)
     }
     // EINMAL hergeleitet, an Tageslicht-Karte und Zusammenfassung gereicht.
     val tageslichtZeile = tageslichtUrteil(naechsteWeckzeit, tageslichtStand, form.hellAb)
@@ -163,12 +204,7 @@ fun HueRuleConfigScreen(
     // #143: Zeile fuer "Auto-Aus spaetestens bei Tageslicht", gleiche Weckzeit wie oben.
     val autoAusZeile = form.autoAusUrteil(naechsteWeckzeit, tageslichtStand)?.let { autoAusUrteilText(it) }
 
-    val availableShiftPatterns = remember(shiftState.currentShiftConfig) {
-        // #142/#171: Krankmeldungs- und Ignorieren-Typen wecken nie - eine Lichtregel auf sie liefe ins Leere.
-        shiftState.currentShiftConfig?.definitions?.waehlbareSchichtNamen() ?: emptyList()
-    }
-
-    fun baueRegel(id: String): HueScheduleRule = form.toRule(
+    fun baueRegel(id: String): HueScheduleRule = gelesen().toRule(
         id = id,
         lightNames = uiState.lightTargets.lights.associate { it.id to it.name },
         groupNames = uiState.lightTargets.groups.associate { it.id to it.name },
@@ -218,13 +254,11 @@ fun HueRuleConfigScreen(
                 actions = {
                     TextButton(
                         onClick = {
-                            if (form.validate().isEmpty()) {
-                                val rule = baueRegel(ruleId ?: HueScheduleRule.generateId())
-                                if (ruleId != null) hueViewModel.updateRule(rule)
-                                else hueViewModel.createRule(rule)
-                                onSaveComplete()
-                            } else {
+                            if (gelesen().validate().isNotEmpty()) {
                                 form = form.copy(showValidationErrors = true)
+                            } else {
+                                // Zurueck erst nach dem Schreiben, ein Fehlschlag bleibt hier stehen.
+                                hueViewModel.speichereRegelAmTyp(baueRegel(ruleId ?: neueRegelId), onSaveComplete)
                             }
                         }
                     ) {
@@ -235,6 +269,7 @@ fun HueRuleConfigScreen(
         }
     ) { paddingValues ->
         LazyColumn(
+            state = listenZustand,
             modifier = modifier
                 .fillMaxSize()
                 .padding(paddingValues),
@@ -257,16 +292,7 @@ fun HueRuleConfigScreen(
                 )
             }
 
-            item {
-                ShiftPatternCard(
-                    selectedShiftPattern = form.shiftPattern,
-                    onShiftPatternChange = { form = form.copy(shiftPattern = it) },
-                    availableShiftPatterns = availableShiftPatterns,
-                    showValidationErrors = form.showValidationErrors
-                )
-            }
-
-            // Direkt nach der Schicht: die Bedingung gehoert zum "Wann", nicht zum "Was".
+            // Direkt oben: die Bedingung gehoert zum "Wann", nicht zum "Was".
             item {
                 TageslichtKarte(
                     wahl = form.hellAb,
@@ -372,7 +398,7 @@ fun HueRuleConfigScreen(
 
             item {
                 RulePreviewCard(
-                    form = form,
+                    form = angezeigt,
                     tageslichtZeile = tageslichtZeile,
                     onTestRule = { gate(HueRuleConfigNetzAktion.RULE_TEST) }
                 )

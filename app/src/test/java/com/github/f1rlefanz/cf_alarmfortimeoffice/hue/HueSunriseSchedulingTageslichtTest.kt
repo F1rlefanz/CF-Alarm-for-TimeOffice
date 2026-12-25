@@ -11,6 +11,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueLightUseCaseAdvanced
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.repository.interfaces.IHueConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.HellAb
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.Ort
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.OrtQuelle
@@ -84,6 +85,29 @@ class HueSunriseSchedulingTageslichtTest {
             20,
             ruleUseCase.getPreAlarmSunriseLeadMinutes(
                 regeln, "Frühdienst", HueSmartScheduler.weckzeitMillis(weckzeit), TageslichtStand.ohneOrt(zone)
+            )
+        )
+    }
+
+    /**
+     * Etappe 4: ein manueller Wecker eines Typs heisst "<Typ> (Manuell)". Zur Weckzeit ordnet der
+     * Receiver ihn ueber `reinerSchichtname()` den Lichtregeln des Typs zu; der Vorab-Pfad nahm den
+     * rohen Namen, fand keine Regel und plante keine Rampe - das Licht sprang zur Weckzeit sofort
+     * auf Endhelligkeit. Seit die Regeln am Typ haengen, traf das auch jede frueher allgemeine Regel.
+     */
+    @Test
+    fun `manueller Wecker eines Typs bekommt den Vorlauf der Lichtregel seines Typs`() {
+        val jetzt = LocalDateTime.of(2026, 10, 13, 22, 0)
+        val weckzeit = LocalDateTime.of(2026, 10, 15, 12, 0)
+        val manuell = wecker(1, weckzeit).copy(shiftName = "Frühdienst$MANUELLER_ALARM_SUFFIX")
+        val (schicht, zeit) = HueSmartScheduler.sonnenaufgangsKandidaten(
+            listOf(manuell), jetzt, jetzt.plusDays(3)
+        ).single()
+
+        assertEquals(
+            20,
+            ruleUseCase.getPreAlarmSunriseLeadMinutes(
+                regeln, schicht, HueSmartScheduler.weckzeitMillis(zeit), TageslichtStand.ohneOrt(zone)
             )
         )
     }

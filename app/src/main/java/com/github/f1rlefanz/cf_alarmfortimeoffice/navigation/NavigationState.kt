@@ -25,12 +25,17 @@ sealed class NavigationState {
      * `vorlage.id`. Die Vorlage reist hier und in keinem zweiten Speicher; gespeichert wird erst mit
      * „Erstellen“ auf der Seite. [fundCode] ist der Kalender-Code aus „Im Kalender gefunden“, aus dem
      * die Vorlage entstand (`null` beim „+“ der Liste): er bestimmt Banner und Schreibweg.
+     *
+     * [sitzung] (#252): Schluessel, unter dem MainScreen den ungespeicherten Entwurf haelt
+     * ([typEntwurfSchluessel]). Jedes frische Oeffnen bekommt vom NavigationViewModel eine neue; der
+     * Ausflug in den Regel-Editor kehrt mit DERSELBEN zurueck, der Entwurf bleibt.
      */
     data class TypSeite(
         val definitionId: String,
         val returnToTab: MainTab = MainTab.SETTINGS,
         val vorlage: ShiftDefinition? = null,
-        val fundCode: String? = null
+        val fundCode: String? = null,
+        val sitzung: Long = 0
     ) : NavigationState()
 
     /**
@@ -51,30 +56,29 @@ sealed class NavigationState {
     ) : NavigationState()
 
     // Hue-Screens
-    // cameFromSettingsList unterscheidet die zwei Einstiegspfade: direkt vom Hue-Tab ("Neue
-    // Regel") vs. ueber HueSettingsScreen (Regel bearbeiten/anlegen aus der Liste). Zurueck UND
-    // Speichern muessen zum jeweils richtigen Ausgangspunkt fuehren - sonst landet der
-    // Direktpfad-Nutzer auf einer Liste, die er nie geoeffnet hat, oder der Listen-Pfad-Nutzer
-    // ueberspringt die Liste beim Zurueckgehen. Ausgewertet wird der Flag an genau EINER Stelle,
-    // NavigationViewModel.navigateBackFrom() - System-Zurueck (MainScreen-BackHandler),
-    // Zurueck-Pfeil und Speichern laufen alle darueber.
+    // Der Regel-Editor oeffnet nur von einer Typ-Seite (#252, #255, SPEC E8): [zurueckZu] ist genau
+    // diese Seite samt sitzung. Dorthin fuehren Zurueck und Speichern, und ihr Entwurf bleibt solange
+    // abgelegt. Gesetzt nur von NavigationAction.NavigateToTypLichtregel. Aufgeloest wird der Rueckweg
+    // an genau EINER Stelle, NavigationViewModel.navigateBackFrom().
     //
     // sitzung (#140): Schluessel des SaveableStateProvider in MainScreen. Jedes frische Oeffnen
     // bekommt vom NavigationViewModel eine neue (frisches Formular); der Umweg ueber
     // OrtFuerTageslicht kehrt mit DERSELBEN zurueck (Eingabe bleibt). Siehe editorFormularSchluessel.
     data class HueRuleConfig(
+        val zurueckZu: TypSeite,
         val ruleId: String? = null,
-        val returnToTab: MainTab = MainTab.HUE,
-        val cameFromSettingsList: Boolean = false,
         val sitzung: Long = 0
-    ) : NavigationState()
+    ) : NavigationState() {
+        /** Der Typ, an dem die Regel haengt: der der Seite, aus der der Editor kam. */
+        val typId: String get() = zurueckZu.definitionId
+    }
     data class HueSettings(val returnToTab: MainTab = MainTab.HUE) : NavigationState()
 
     // DND-Screen (kein eigener Bottom-Tab, erreichbar ueber Settings)
     data class DndSettings(val returnToTab: MainTab = MainTab.SETTINGS) : NavigationState()
 
     /** Ort fuer Tageslicht - zwei Einstiege (Einstellungen, Hue-Regel-Editor). Der Rueckweg traegt
-     *  den GENAUEN Herkunftszustand statt eines dritten Booleans (siehe cameFromSettingsList): aus
+     *  den GENAUEN Herkunftszustand: aus
      *  dem Editor fuehrt Zurueck in DENSELBEN Editor, samt `sitzung` - nur so findet MainScreen
      *  dessen ungespeichertes Formular wieder. */
     data class OrtFuerTageslicht(
@@ -105,6 +109,37 @@ fun verworfenesEditorFormular(vorher: NavigationState?, jetzt: NavigationState):
     return if (alt == jetzt.editorFormularSchluessel()) null else alt
 }
 
+/**
+ * Schluessel, unter dem MainScreen den ungespeicherten Entwurf der Typ-Seite ablegt - oder `null`,
+ * wenn zu [this] keine Typ-Seite gehoert. Der Regel-Editor am Typ und der Ort-Bildschirm daraus
+ * tragen den Schluessel der Seite, aus der sie kamen (#252): solange der Nutzer dort ist, wird der
+ * Entwurf noch gebraucht.
+ */
+fun NavigationState.typEntwurfSchluessel(): String? = when (this) {
+    is NavigationState.TypSeite -> "typ-$sitzung"
+    is NavigationState.HueRuleConfig -> zurueckZu.typEntwurfSchluessel()
+    is NavigationState.OrtFuerTageslicht -> zurueckZu.typEntwurfSchluessel()
+    else -> null
+}
+
+/**
+ * Alles, was der Wechsel [vorher] -> [jetzt] in der Ablage endgueltig verwaist: das Formular des
+ * Regel-Editors ([verworfenesEditorFormular]) und der Entwurf der Typ-Seite.
+ */
+fun verworfeneAblagen(vorher: NavigationState?, jetzt: NavigationState): List<String> = listOfNotNull(
+    verworfenesEditorFormular(vorher, jetzt),
+    vorher?.typEntwurfSchluessel()?.takeIf { it != jetzt.typEntwurfSchluessel() }
+)
+
+/**
+ * Gehoert [this] zum Typ-Bereich - Liste, Typ-Seiten und die Ausfluege aus ihnen (Regel-Editor am
+ * Typ, Ort daraus)? Solange bleibt der Scroll-Stand der Typ-Liste erhalten.
+ */
+fun NavigationState.imTypBereich(): Boolean =
+    this is NavigationState.ShiftConfig ||
+        this is NavigationState.OhneEintragSeite ||
+        typEntwurfSchluessel() != null
+
 enum class MainTab {
     HOME, WECKER, STATUS, SETTINGS, HUE
 }
@@ -133,6 +168,15 @@ sealed class NavigationAction {
     /** Die Seite der festen Zeile „Ohne Kalendereintrag“ (#191). */
     data class NavigateToOhneEintragSeite(val fromTab: MainTab = MainTab.SETTINGS) : NavigationAction()
 
+    /**
+     * Der Regel-Editor fuer den Typ der Seite [herkunft] (#252, SPEC 3.3 Punkt 8); [ruleId] `null`
+     * heisst neue Regel. [herkunft] ist der GERENDERTE Zustand der Typ-Seite.
+     */
+    data class NavigateToTypLichtregel(
+        val herkunft: NavigationState.TypSeite,
+        val ruleId: String? = null
+    ) : NavigationAction()
+
     // Onboarding Navigation Actions
     data class NavigateToBatteryExemption(val fromTab: MainTab = MainTab.HOME) : NavigationAction()
     data class NavigateToUnusedAppRestrictions(val fromTab: MainTab = MainTab.HOME) : NavigationAction()
@@ -143,11 +187,6 @@ sealed class NavigationAction {
     ) : NavigationAction()
     
     // Hue Navigation Actions
-    data class NavigateToHueRuleConfig(
-        val ruleId: String? = null,
-        val fromTab: MainTab = MainTab.HUE,
-        val cameFromSettingsList: Boolean = false
-    ) : NavigationAction()
     data class NavigateToHueSettings(val fromTab: MainTab = MainTab.HUE) : NavigationAction()
 
     // DND Navigation Action

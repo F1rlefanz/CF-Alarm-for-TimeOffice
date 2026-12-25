@@ -9,6 +9,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.DiscoveryStatus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueBridge
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.scheduling.HueSmartScheduler
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.TypLichtSchreiben
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueBridgeUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueLightUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueRuleUseCase
@@ -17,6 +18,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.Unresol
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueScheduleRule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.passtAufSchicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.ITageslichtRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.TageslichtEinstellungen
@@ -553,14 +555,6 @@ class HueViewModel @Inject constructor(
     fun naechsteWeckzeitFuer(shiftPattern: String): Long? =
         naechsteWeckzeitFuer(weckerFuerTageslicht.value, shiftPattern, System.currentTimeMillis())
     
-    fun createRule(rule: HueSchedule) = regelAktion(
-        eintrittsLog = "Creating new rule: ${rule.name}",
-        erfolgsLog = "Rule created successfully: ${rule.name}",
-        standardFehler = "Die Regel konnte nicht angelegt werden.",
-        fehlerLog = "Rule creation failed",
-        ausnahmeLog = "Rule creation exception"
-    ) { hueRuleUseCase.createRule(rule) }
-
     fun updateRule(rule: HueSchedule) = regelAktion(
         eintrittsLog = "Updating rule: ${rule.id}",
         erfolgsLog = "Rule updated successfully: ${rule.id}",
@@ -578,9 +572,24 @@ class HueViewModel @Inject constructor(
     ) { hueRuleUseCase.deleteRule(ruleId) }
 
     /**
-     * Gemeinsamer Ablauf von Anlegen, Aendern und Loeschen einer Regel. Im Erfolg werden die
-     * Regelliste und die vorgeplanten Hue-Jobs sofort nachgezogen. Eine Ausnahme zeigt nur
-     * [standardFehler]; ihre technische Meldung steht im Log, nicht in der Oberflaeche.
+     * „Speichern“ im Regel-Editor (#252). [nachErfolg] laeuft erst, wenn die Regel geschrieben ist:
+     * bei einem Fehlschlag bleibt der Editor offen und zeigt ihn. Immer der Upsert [IHueRuleUseCase.updateRule] (neu oder geaendert) - der Editor
+     * haelt eine id je Sitzung, ein zweiter Tipp legt so keine zweite Regel an.
+     */
+    fun speichereRegelAmTyp(rule: HueSchedule, nachErfolg: () -> Unit) = regelAktion(
+        eintrittsLog = "Saving rule at shift type: ${rule.id}",
+        erfolgsLog = "Rule saved at shift type: ${rule.id}",
+        standardFehler = "Die Regel konnte nicht gespeichert werden.",
+        fehlerLog = "Saving rule at shift type failed",
+        ausnahmeLog = "Saving rule at shift type exception",
+        nachErfolg = nachErfolg
+    ) { hueRuleUseCase.updateRule(rule) }
+
+    /**
+     * Gemeinsamer Ablauf von Speichern, Aendern und Loeschen einer Regel. Im Erfolg werden die
+     * Regeln im Zustand und die vorgeplanten Hue-Jobs sofort nachgezogen, danach [nachErfolg]. Eine
+     * Ausnahme zeigt nur [standardFehler]; ihre technische Meldung steht im Log, nicht in der
+     * Oberflaeche.
      */
     private fun regelAktion(
         eintrittsLog: String,
@@ -588,6 +597,7 @@ class HueViewModel @Inject constructor(
         standardFehler: String,
         fehlerLog: String,
         ausnahmeLog: String,
+        nachErfolg: () -> Unit = {},
         block: suspend () -> Result<*>
     ) {
         Logger.i(LogTags.HUE_VIEWMODEL, eintrittsLog)
@@ -603,6 +613,7 @@ class HueViewModel @Inject constructor(
                     refreshRules()
                     recalculateHueSchedule()
                     Logger.i(LogTags.HUE_VIEWMODEL, erfolgsLog)
+                    nachErfolg()
                 } else {
                     val error = result.exceptionOrNull()?.message ?: standardFehler
                     _uiState.update { it.copy(isLoading = false, error = error) }
@@ -660,8 +671,9 @@ class HueViewModel @Inject constructor(
  * PURE: die Weckzeit des naechsten Weckers nach [jetzt], bei dem eine Regel mit [shiftPattern]
  * liefe - oder `null`.
  *
- * Gezaehlt wird, was der `AlarmReceiver` mit Hue-Regeln ausfuehrt: aktiv und NICHT still (stille
- * Schicht = kein Hue). Die Schichtzuordnung ist KEINE Nachbildung, sondern dieselbe Funktion wie
+ * Gezaehlt wird, was der `AlarmReceiver` mit Hue-Regeln ausfuehrt: jeder aktive Wecker, auch ein
+ * stiller (#251, „Lichtwecker“: die Stille nimmt nur Ton, Vibration und Vollbild). Die
+ * Schichtzuordnung ist KEINE Nachbildung, sondern dieselbe Funktion wie
  * zur Laufzeit (`passtAufSchicht`, exakter Name ODER Universalmuster) - ueber den REINEN
  * Schichtnamen, sonst faende ein manueller Wecker ("Frühdienst (Manuell)") seine Regel nicht.
  */
@@ -670,10 +682,33 @@ internal fun naechsteWeckzeitFuer(alarme: List<AlarmInfo>, shiftPattern: String,
     val muster = HueScheduleRule(name = "", shiftPattern = shiftPattern, timeRanges = emptyList())
     return alarme
         .asSequence()
-        .filter { it.isActive && !it.isSilent && it.triggerTime > jetzt }
+        .filter { it.isActive && it.triggerTime > jetzt }
         .filter { muster.passtAufSchicht(reinerSchichtname(it.shiftName)) }
         .minOfOrNull { it.triggerTime }
 }
+
+/**
+ * Ein nicht zuordenbares Ziel samt dem Schichttyp, der seine Regel traegt (#255). [typId] und [typName] sind
+ * `null`, wenn die Konfiguration noch nicht gelesen ist oder kein Typ die Regel (mehr) traegt: die Zeile bleibt
+ * dann stehen, nur nicht antippbar - ein Fehlschlag der Bridge darf nicht verschwinden.
+ */
+@Immutable
+data class UnbekanntesZielAmTyp(
+    val ziel: UnresolvedRuleTarget,
+    val typId: String?,
+    val typName: String?
+)
+
+/**
+ * PURE: je Ziel der Typ, ueber die Regel-id - dieselbe Herleitung wie beim Schreiben
+ * ([TypLichtSchreiben.traeger], auch fuer verdeckte gleichnamige Typen). Nie ueber das Schichtmuster der Regel:
+ * am Typ gespeichert hat es keine Bedeutung.
+ */
+fun unbekannteZieleAmTyp(ziele: List<UnresolvedRuleTarget>, config: ShiftConfig?): List<UnbekanntesZielAmTyp> =
+    ziele.map { ziel ->
+        val typ = config?.let { c -> TypLichtSchreiben.traeger(c, ziel.ruleId)?.let { c.definitions[it] } }
+        UnbekanntesZielAmTyp(ziel, typ?.id, typ?.name)
+    }
 
 /**
  * Feste Texte fuer Fehlschlaege, deren Ursache nur technisch ist. Die Ursache (oft eine

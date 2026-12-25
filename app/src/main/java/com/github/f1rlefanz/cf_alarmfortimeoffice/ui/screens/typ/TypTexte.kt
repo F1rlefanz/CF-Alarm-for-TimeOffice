@@ -84,14 +84,13 @@ object ShiftDefinitionTexte {
 
     // Umbau E1: die Kurzbeschreibungen der Kategorien (Prototyp, `KAT` in Main.dc.html). Ohne `else`:
     // eine achte Kategorie muss hier bewusst beschrieben werden. Der Name der Kategorie kommt aus
-    // `ShiftKategorie.titel()`. Abweichung vom Prototyp: bei Urlaub fehlt „und Dimmer“ - der Dimmer
-    // haengt bis Etappe 3 an Regeln, nicht am Typ, und „Wecker aus“ nimmt ihn nicht weg.
+    // `ShiftKategorie.titel()`.
     fun kategorieBeschreibung(kategorie: ShiftKategorie): String = when (kategorie) {
         ShiftKategorie.DIENST -> "Arbeitstage nach Dienstplan."
         ShiftKategorie.RUFBEREITSCHAFT ->
             "Bereitschaftsdienst. Wird ein Einsatz als Dienst nachgetragen, gilt dessen Wecker."
         ShiftKategorie.FREI -> "Dienstfreie Tage, z. B. „+“."
-        ShiftKategorie.URLAUB -> "Urlaubstage – auf Wunsch ganz ohne Wecker."
+        ShiftKategorie.URLAUB -> "Urlaubstage – auf Wunsch ganz ohne Wecker und Dimmer."
         ShiftKategorie.FORTBILDUNG -> "Intern oder extern, Kongress, Uni."
         ShiftKategorie.KRANK -> "Hebt einen Dienst am selben Tag auf."
         ShiftKategorie.IGNORIEREN -> "Steht im Kalender, ist für die App bedeutungslos."
@@ -111,14 +110,14 @@ object ShiftDefinitionTexte {
     const val WECKZEIT_HINWEIS = "Als Uhrzeit eingeben, z. B. 06:30."
     const val WECKZEIT_FEHLER = "Das ist keine Uhrzeit – bitte als HH:mm eingeben, z. B. 06:30."
 
-    // „Stummer Wecker“ (B3). Der Prototyp verspricht hier auch „Licht … richtet sich trotzdem nach
-    // der Weckzeit – ein Lichtwecker“. Heute stimmt das NICHT: der AlarmReceiver und der
-    // HueSmartScheduler ueberspringen bei einer stillen Schicht jede Hue-Regel. Der Satz kommt mit
-    // Etappe 4 (E8), wenn Hue stillen Weckern folgt.
+    // „Stummer Wecker“ (B3, SPEC 3.3 Punkt 5). Seit #251 folgt Hue auch dem stillen Wecker
+    // (AlarmReceiver.fuehreWeckvorgangAus, Vorab-Sonnenaufgang im HueSmartScheduler). „keine
+    // Vibration“ steht ueber den Prototyp hinaus, weil es stimmt: die Vibration gehoert dem
+    // AlarmSoundService, und der startet beim stillen Wecker nicht.
     const val STUMMER_WECKER_TITEL = "Stummer Wecker"
     const val STUMMER_WECKER_HINWEIS =
-        "Kein Ton, keine Vibration, kein Vollbild. Dimmer und „Nicht stören“ richten sich " +
-            "trotzdem nach der Weckzeit. Eine Hue-Lichtregel startet dann nicht."
+        "Kein Ton, keine Vibration, kein Vollbild. Licht, Dimmer und „Nicht stören“ richten sich " +
+            "trotzdem nach der Weckzeit – ein Lichtwecker."
 
     /** Ein Ignorieren-Typ ergibt keine Schicht (#167); ein Dienst im selben Termin gewinnt. */
     const val IGNORIEREN_STATT_WECKER =
@@ -368,4 +367,78 @@ internal object NichtStoerenTexte {
         ShiftKategorie.FREI, ShiftKategorie.URLAUB, ShiftKategorie.FORTBILDUNG, ShiftKategorie.KRANK ->
             "Bei ganztägigen Einträgen: den ganzen Tag."
     }
+}
+
+/**
+ * Nutzertexte der Karte „Licht (Hue)“ (#254, SPEC E8 und 3.3 Punkt 8, Prototyp `zeigeTyp`). Titel, „+“ und der
+ * Hinweis ohne Wecker stehen wie im Prototyp; der Rest beschreibt Zustaende, die es dort nicht gibt.
+ */
+internal object LichtTexte {
+    const val TITEL = "Licht (Hue)"
+    const val HINZU = "+ Lichtregel hinzufügen"
+    const val OHNE_WECKER =
+        "Licht startet mit dem Wecker. Ohne Weckzeit gibt es an diesem Tag kein Licht – schalte oben den " +
+            "Wecker ein, gern stumm."
+
+    /** Krank und Ignorieren (#255): dort gibt es keinen Wecker zum Einschalten, nur das Entfernen. */
+    const val KATEGORIE_WECKT_NICHT =
+        "Typen dieser Kategorie wecken nicht, deshalb laufen ihre Lichtregeln nicht. Hier lassen sie sich " +
+            "nur entfernen."
+
+    const val OHNE_BRIDGE =
+        "Es ist noch keine Hue-Bridge eingerichtet. Erst mit einer Bridge kannst du Lichtregeln anlegen."
+    const val ZU_HUE = "Zum Bereich „Philips Hue“"
+    const val BRIDGE_NICHT_LESBAR =
+        "Gerade nicht lesbar, ob eine Hue-Bridge eingerichtet ist. Bis dahin lässt sich hier keine Regel anlegen."
+
+    /** Eine Neuanlage steht noch nicht in der Konfiguration - der Editor kehrte ohne Speichern zurueck. */
+    fun neuanlage(knopf: String): String =
+        "Lichtregeln kannst du hinzufügen, sobald der Typ angelegt ist („$knopf“)."
+
+    /** Ein frueherer Typ traegt denselben Namen: geschrieben und ausgefuehrt wird nur am ersten (#261). */
+    fun verdeckt(name: String): String =
+        "Ein früherer Typ heißt genauso („$name“). Lichtregeln gelten nur für den ersten Typ dieses Namens – " +
+            "gib diesem Typ einen eigenen Namen."
+
+    /** Derselbe Wortlaut wie die Ablehnung beim Speichern (`TypLichtSchreiben`). */
+    fun hoechstzahl(anzahl: Int): String = "Für einen Schichttyp sind höchstens $anzahl Lichtregeln möglich."
+
+    // Unterzeile einer Regel: Ziele und Modus.
+    const val KEIN_ZIEL = "kein Ziel"
+    const val EINSCHALTEN = "Einschalten"
+    const val AUSSCHALTEN = "Ausschalten"
+    const val SZENE_OHNE_NAMEN = "Szene"
+    fun licht(id: String): String = "Licht $id"
+    fun gruppe(id: String): String = "Gruppe $id"
+    fun sonnenaufgang(minuten: Int): String = "Sonnenaufgang $minuten min"
+    fun szenen(namen: List<String>): String = when {
+        namen.isEmpty() -> SZENE_OHNE_NAMEN
+        namen.size == 1 -> "Szene «${namen.single()}»"
+        else -> "Szenen ${aufzaehlung(namen.map { "«$it»" })}"
+    }
+
+    /** „A“, „A und B“, „A, B und C“. */
+    fun aufzaehlung(teile: List<String>): String = when {
+        teile.size <= 1 -> teile.joinToString("")
+        else -> teile.dropLast(1).joinToString(", ") + " und " + teile.last()
+    }
+
+    /** Ziele, die auf der verbundenen Bridge ins Leere zeigen; [antippbar] = die Zeile laesst sich oeffnen. */
+    fun unbekannteZiele(namen: List<String>, antippbar: Boolean): String =
+        "Auf dieser Bridge unbekannt: ${namen.joinToString()}. Die Regel schaltet dafür nichts" +
+            if (antippbar) " – tippe auf die Regel und wähle neu." else "."
+
+    const val ENTFERNEN_TITEL = "Lichtregel entfernen?"
+    const val ENTFERNEN = "Entfernen"
+    const val ABBRECHEN = "Abbrechen"
+    const val FEHLER_SCHLIESSEN = "Schließen"
+
+    /** Die Regel gehoert nicht zum Entwurf der Seite: „Verwerfen“ holt sie nicht zurueck. */
+    fun entfernenText(name: String): String =
+        "„$name“ wird mit allen Einstellungen gelöscht. Das gilt sofort, auch ohne „Speichern“, und lässt " +
+            "sich nicht rückgängig machen."
+
+    fun entfernenBeschreibung(name: String): String = "Lichtregel „$name“ entfernen"
+    /** Ohne Zustandswort: „an“ oder „aus“ sagt der Schalter selbst (TalkBack). */
+    fun schalterBeschreibung(name: String): String = "Lichtregel „$name“"
 }

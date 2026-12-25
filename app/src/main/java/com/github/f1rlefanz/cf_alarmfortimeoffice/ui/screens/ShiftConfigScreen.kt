@@ -143,14 +143,16 @@ internal val SHIFT_RECOGNITION_HINT: String =
 /** Texte der Typ-Liste, die ein Test festhaelt (Beschriftungen wortgleich zum Editor). */
 internal object ShiftConfigTexte {
     /**
-     * Nennt auch Dimmen und „Nicht stören“ (liegen seit Etappe 3 am Typ und gehen mit ihm verloren)
+     * Nennt auch Dimmen und „Nicht stören“ (liegen seit Etappe 3 am Typ und gehen mit ihm verloren),
+     * die Lichtregeln (seit Etappe 4 am Typ; `lichtStufe` bleibt, die Migration holt sie nicht zurueck)
      * sowie die Wahl („wie <Typ>“) und die eigenen Einstellungen der festen Zeile:
      * [resetToDefaultsPreservingAutoAlarm] setzt beides zurueck (`getDefaultConfig()` kennt keinen Verweis).
      */
     const val RESET_RUECKFRAGE =
         "Alle Schichtdefinitionen werden durch die Standardwerte ersetzt – eigene Namen, " +
             "Erkennungsmuster, Kategorien, Weckzeiten, die Schalter „Wecker an diesem Tag“ und " +
-            "„Stummer Wecker“, die Dimm-Fenster und die „Nicht stören“-Schalter der Typen sowie " +
+            "„Stummer Wecker“, die Dimm-Fenster, die „Nicht stören“-Schalter und die Lichtregeln der " +
+            "Typen sowie " +
             "die Wahl und die eigenen Einstellungen bei „Ohne Kalendereintrag“ gehen verloren. Alle " +
             "kommenden Wecker werden mit den Standard-Weckzeiten neu gesetzt. Der Schalter " +
             "„Automatische Alarme“ im Bereich „Wecker“ bleibt dabei unverändert. Das lässt sich " +

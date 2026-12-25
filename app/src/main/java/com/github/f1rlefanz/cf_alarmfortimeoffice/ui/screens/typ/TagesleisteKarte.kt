@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -431,18 +429,12 @@ internal fun TagesleisteKarte(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TagesleisteKarteLogik.BLOCKPOSITIONEN.forEach { position ->
-                        FilterChip(
-                            selected = position == blockposition,
-                            onClick = { onBlockposition(position) },
-                            label = { Text(TagesleisteTexte.block(position)) },
-                            // Prototyp `.wchip`: Schrift in Textfarbe, der gewaehlte Chip mit rotem Rand.
-                            colors = FilterChipDefaults.filterChipColors(labelColor = MaterialTheme.colorScheme.onSurface),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = position == blockposition,
-                                selectedBorderColor = BrandRedLightMode
-                            )
-                        )
+                        // Prototyp `.wchip`: derselbe Chip wie in der Dimm-Karte darunter (#233).
+                        WahlChip(
+                            text = TagesleisteTexte.block(position),
+                            gewaehlt = position == blockposition,
+                            an = true
+                        ) { onBlockposition(position) }
                     }
                 }
             }

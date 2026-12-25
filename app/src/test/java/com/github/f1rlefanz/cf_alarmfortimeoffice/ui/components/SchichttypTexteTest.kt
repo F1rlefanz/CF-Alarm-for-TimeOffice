@@ -76,4 +76,15 @@ class SchichttypTexteTest {
         assertTrue(reset, reset.contains("Dimm-Fenster"))
         assertTrue(reset, reset.contains("„Nicht stören“-Schalter"))
     }
+
+    /**
+     * Etappe 4: die Lichtregeln liegen am Typ und gehen beim Zuruecksetzen mit verloren (die
+     * Standard-Typen tragen kein Licht, `lichtStufe` bleibt, die Migration holt sie nicht zurueck).
+     * Bis 1.59.0 lagen sie im Hue-Store und ueberlebten das Zuruecksetzen.
+     */
+    @Test
+    fun `Reset-Rueckfrage nennt die Lichtregeln der Typen`() {
+        val reset = ShiftConfigTexte.RESET_RUECKFRAGE
+        assertTrue(reset, reset.contains("Lichtregeln"))
+    }
 }

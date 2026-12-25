@@ -1,5 +1,6 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase
 
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.SunriseConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueLightUseCaseAdvanced
@@ -148,13 +149,17 @@ internal class HueSunriseExecutor(
         weckzeit: Long?,
         stand: TageslichtStand?
     ): List<HueSchedule> {
+        // Ein manueller Wecker eines Typs heisst "<Typ> (Manuell)"; zugeordnet wird er wie im
+        // AlarmReceiver ueber den reinen Typnamen - sonst plant der Vorab-Pfad keine Rampe, und
+        // der Weckzeit-Pfad setzt das Licht sofort auf den Endzustand.
+        val zuordnungsName = reinerSchichtname(shiftName)
         return rules.filter { rule ->
             val sunrise = rule.sunrise
             rule.enabled &&
                 sunrise != null &&
                 sunrise.enabled &&
                 sunrise.startBeforeAlarm &&
-                rule.passtAufSchicht(shiftName) &&
+                rule.passtAufSchicht(zuordnungsName) &&
                 (weckzeit == null || stand == null || rule.laeuftBeiTageslicht(weckzeit, stand))
         }
     }

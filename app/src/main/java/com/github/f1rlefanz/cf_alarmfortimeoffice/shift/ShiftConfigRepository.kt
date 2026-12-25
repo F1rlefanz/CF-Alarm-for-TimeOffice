@@ -150,6 +150,19 @@ class ShiftConfigRepository internal constructor(
         cachedConfig = null
     }
 
+    /**
+     * Der veroeffentlichte Stand weicht vom Cache ab: Cache verwerfen und die Version erhoehen,
+     * damit ein noch laufender Read den alten Stand nicht wieder einsetzt. Setzt NIE etwas - eine
+     * aeltere Emission bei einem langsamen Collector kostet so hoechstens einen frischen Read.
+     */
+    private fun verwirfCacheWennAbweichend(veroeffentlicht: ShiftConfig) = synchronized(cacheLock) {
+        val cached = cachedConfig
+        if (cached != null && cached != veroeffentlicht) {
+            schreibVersion++
+            cachedConfig = null
+        }
+    }
+
     private fun cacheVomRead(config: ShiftConfig, versionBeimLesen: Long, zeit: Long) = synchronized(cacheLock) {
         if (schreibVersion == versionBeimLesen) {
             cachedConfig = config
@@ -217,7 +230,10 @@ class ShiftConfigRepository internal constructor(
             when (val decoded = decodeShiftConfig(json, preferences[shiftConfigKey], userUnlocked)) {
                 // Der Anzeige-Flow setzt den Cache NICHT (#250): eine Emission kann einen Stand
                 // tragen, den ein Schreibvorgang schon abgeloest hat - siehe [schreibVersion].
-                is ShiftConfigDecodeResult.Ok -> decoded.config
+                // Er VERWIRFT ihn aber, wenn er abweicht (#264): `edit` veroeffentlicht hier,
+                // BEVOR der Schreiber [verwirfCacheNachSchreiben] erreicht, und wer auf diese
+                // Emission hin `getCurrentShiftConfig()` fragt, bekaeme sonst den alten Stand.
+                is ShiftConfigDecodeResult.Ok -> decoded.config.also { verwirfCacheWennAbweichend(it) }
 
                 is ShiftConfigDecodeResult.Broken -> {
                     Logger.e(

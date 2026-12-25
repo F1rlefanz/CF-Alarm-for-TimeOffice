@@ -45,6 +45,7 @@ from __future__ import annotations
 import glob
 import io
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -541,13 +542,19 @@ AUSLOESER = re.compile(r"\bgit" + GIT_OPTIONEN + r"\s+(merge|push)(?![\w-])")
 
 
 def _pfad(text, basis):
-    """Ein Pfad aus einem Befehl: Anfuehrungszeichen weg, MSYS-Form (/c/...) als Windows-Pfad."""
-    text = text.strip().strip("\"'")
-    text = os.path.expanduser(text)
+    """Ein Pfad aus einem Befehl: Anfuehrungszeichen weg, MSYS-Form (/c/...) als Windows-Pfad.
+
+    Ob Windows-Regeln gelten, entscheidet auch der Laufwerksbuchstabe der Basis, nicht nur das
+    System: mit `os.path` allein waren die Tests dazu auf dem Linux-Server der CI rot, und die
+    CI brach dadurch bei jedem Lauf vor den Unit-Tests ab (gefunden 25.12.2026).
+    """
+    windows = os.name == "nt" or re.match(r"^[A-Za-z]:", basis) is not None
+    pfade = ntpath if windows else os.path
+    text = os.path.expanduser(text.strip().strip("\"'"))
     m = re.match(r"^/([a-zA-Z])(/.*)?$", text)
-    if m and os.name == "nt":
+    if m and windows:
         text = m.group(1).upper() + ":" + (m.group(2) or "/")
-    return os.path.normpath(os.path.join(basis, text))
+    return pfade.normpath(pfade.join(basis, text))
 
 
 def ziel_verzeichnis(befehl, basis):

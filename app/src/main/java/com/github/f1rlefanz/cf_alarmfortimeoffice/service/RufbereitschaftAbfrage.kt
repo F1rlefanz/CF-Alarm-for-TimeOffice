@@ -68,6 +68,9 @@ import javax.inject.Singleton
  * wird, kann immer noch zu spaet kommen. Google Kalender und TimeOffice melden Aenderungen nicht
  * (siehe `cfalarm-kalender-und-schichten`, "Kein echtes Push moeglich"); enger als stuendlich
  * abzufragen waere an einem ganzen Rufbereitschaftstag ein Akku-Preis fuer wenig Gewinn.
+ *
+ * DIE ERINNERUNG AM VORABEND (#274) haengt an dieser Kette, nicht an einer eigenen:
+ * [reschedule] gleicht [RufVortagErinnerung] nach der Planung ab, [cancel] zieht sie zurueck.
  */
 @Singleton
 class RufbereitschaftAbfrage @Inject constructor(
@@ -76,7 +79,8 @@ class RufbereitschaftAbfrage @Inject constructor(
     private val shiftConfigRepository: IShiftConfigRepository,
     private val freieTageStore: FreieTageStore,
     private val masterPausePrefs: MasterPausePrefs,
-    @param:MainDataStore private val dataStore: DataStore<Preferences>
+    @param:MainDataStore private val dataStore: DataStore<Preferences>,
+    private val vortagErinnerung: RufVortagErinnerung
 ) {
     companion object {
         /** NICHT 0/8801/8802 (6h-Wartung), 7710 (Dimmer) oder 7712 (DND) - eigene Kette. */
@@ -141,7 +145,7 @@ class RufbereitschaftAbfrage @Inject constructor(
             val fruehestens = now + mindestAbstandMs
             return spans
                 .asSequence()
-                .filter { it.shiftName in onCallNames && it.endTime > it.startTime }
+                .filter { istRufSpanne(it, onCallNames) }
                 .flatMap { span ->
                     sequenceOf(
                         rasterpunktNach(vortagsAnker(span.startTime, zone), span.startTime, fruehestens, intervallMs),
@@ -152,8 +156,19 @@ class RufbereitschaftAbfrage @Inject constructor(
                 .minOrNull()
         }
 
-        /** 18:00 Ortszeit am Kalendertag vor dem lokalen Datum von [beginn]. */
-        private fun vortagsAnker(beginn: Long, zone: ZoneId): Long =
+        /**
+         * Eine Spanne der Kette: Name eines Rufbereitschafts-Typs (EXAKT verglichen) und nicht
+         * kaputt. Geteilt mit [RufVortagErinnerung.faelligerBeginn].
+         */
+        internal fun istRufSpanne(span: ShiftSpan, onCallNames: Set<String>): Boolean =
+            span.shiftName in onCallNames && span.endTime > span.startTime
+
+        /**
+         * 18:00 Ortszeit am Kalendertag vor dem lokalen Datum von [beginn]. Die EINE
+         * Vortags-Definition: Vortagsraster hier und Faelligkeit der Erinnerung
+         * ([RufVortagErinnerung.faelligerBeginn]) rechnen beide damit.
+         */
+        internal fun vortagsAnker(beginn: Long, zone: ZoneId): Long =
             Instant.ofEpochMilli(beginn).atZone(zone).toLocalDate().minusDays(1)
                 .atTime(VORTAG_AB).atZone(zone).toInstant().toEpochMilli()
 
@@ -188,15 +203,24 @@ class RufbereitschaftAbfrage @Inject constructor(
     }
 
     /**
-     * Rechnet die naechste Abfrage vom Ist-Zustand neu und stellt sie (oder raeumt sie ab).
+     * Rechnet die naechste Abfrage vom Ist-Zustand neu und stellt sie (oder raeumt sie ab), und
+     * gleicht danach die Erinnerung am Vorabend ab ([RufVortagErinnerung.gleicheAb]).
      * Wirft nie - alle Aufrufer stehen in einem Best-effort-Block, und ein Fehler hier darf weder
      * Wartung noch Boot-Recovery stoeren.
      */
-    suspend fun reschedule() {
+    suspend fun reschedule() = reschedule(System.currentTimeMillis(), ZoneId.systemDefault())
+
+    /**
+     * [reschedule] mit fester Uhr und Zone (Tests). EINE Zone fuer alles: der Tag, der
+     * freigegeben ist, der Vortag, an dem die Kette um 18:00 beginnt, und das Fenster der
+     * Erinnerung muessen auf derselben Wanduhr liegen.
+     */
+    internal suspend fun reschedule(now: Long, zone: ZoneId) {
         try {
-            // Master-Pause-Backstop, zentral wie bei Dimmer/DND: pausiert heisst keine Kette.
+            // Master-Pause-Backstop, zentral wie bei Dimmer/DND: pausiert heisst keine Kette -
+            // und keine Erinnerung.
             if (masterPausePrefs.pausedNow()) {
-                cancel()
+                raeumeAb("Master-Pause")
                 return
             }
 
@@ -209,7 +233,7 @@ class RufbereitschaftAbfrage @Inject constructor(
                     return
                 }
             if (onCallNames.isEmpty()) {
-                cancel()
+                raeumeAb("kein Rufbereitschafts-Typ")
                 return
             }
 
@@ -219,24 +243,42 @@ class RufbereitschaftAbfrage @Inject constructor(
             }
             // Ein freigegebener Tag ist kein Dienst - also auch keine Rufbereitschaft. Dieselbe
             // Funktion wie bei Dimmer und DND, damit ein Tag nicht hier frei ist und dort nicht.
-            // EINE Zone fuer beide: der Tag, der freigegeben ist, und der Vortag, an dem die Kette
-            // um 18:00 beginnt, muessen auf derselben Wanduhr liegen.
-            val zone = ZoneId.systemDefault()
+            // Auch die Erinnerung sieht nur diese wirksamen Spannen.
             val wirksam = FreieTageStore.filtereSpannen(spans, freieTageStore.freieTageNow(), zone)
 
-            val next = naechsteAbfrage(wirksam, onCallNames, System.currentTimeMillis(), zone)
-            if (next == null) {
-                cancel()
-                return
+            val next = naechsteAbfrage(wirksam, onCallNames, now, zone)
+            try {
+                // Bei `null` NUR die Kette abraeumen, nicht ueber cancel(): die Erinnerung
+                // entscheidet der Abgleich unten (eine Spanne, die in weniger als
+                // MINDEST_ABSTAND_MS beginnt, hat keinen Termin mehr, ist aber noch faellig).
+                if (next == null) raeumeKetteAb() else stelle(next)
+            } catch (e: Exception) {
+                Logger.e(LogTags.MAINTENANCE, "❌ Rufbereitschafts-Abfrage konnte nicht geplant werden", e)
             }
-            stelle(next)
+            // NACH der Planung und auch, wenn sie scheiterte: die Erinnerung haengt am Zustand
+            // (wirksame Spannen), nicht am AlarmManager.
+            vortagErinnerung.gleicheAb(wirksam, onCallNames, now, zone)
         } catch (e: Exception) {
             Logger.e(LogTags.MAINTENANCE, "❌ Rufbereitschafts-Abfrage konnte nicht geplant werden", e)
         }
     }
 
-    /** Raeumt die Kette ab (Master-Pause, keine Rufbereitschaft). Wirft nie. */
-    suspend fun cancel() {
+    /**
+     * Raeumt die Kette ab und zieht die Erinnerung am Vorabend zurueck (Master-Pause, keine
+     * Rufbereitschaft). Wirft nie.
+     */
+    suspend fun cancel() = raeumeAb("Kette abgeraeumt")
+
+    private suspend fun raeumeAb(grund: String) {
+        raeumeKetteAb()
+        try {
+            vortagErinnerung.zieheZurueck(grund)
+        } catch (e: Exception) {
+            Logger.w(LogTags.MAINTENANCE, "Rufdienst-Erinnerung konnte nicht zurueckgezogen werden ($grund)", e)
+        }
+    }
+
+    private suspend fun raeumeKetteAb() {
         try {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             alarmManager.cancel(pendingIntent(context))

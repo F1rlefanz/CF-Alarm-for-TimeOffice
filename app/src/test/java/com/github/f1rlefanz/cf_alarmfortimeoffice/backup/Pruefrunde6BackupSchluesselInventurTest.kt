@@ -136,6 +136,21 @@ class Pruefrunde6BackupSchluesselInventurTest {
     }
 
     /**
+     * Der Merker der Rufdienst-Erinnerung am Vorabend (#274): fuer welche Ruf-Spanne sie auf
+     * DIESEM Geraet schon gezeigt wurde. Ein importiertes "schon gezeigt" verschwiege sie auf dem
+     * neuen Geraet. Die Inventur muss ihn FINDEN (Literal im Quelltext) und als ausgeschlossen
+     * fuehren - beides zusammen, sonst prueft der Test darueber ihn gar nicht.
+     */
+    @Test
+    fun `der Merker der Rufdienst-Erinnerung ist inventarisiert und ausgeschlossen`() {
+        val key = "ruf_vortag_erinnerung_gezeigt"
+        assertTrue("'$key' muss als Literal deklariert sein, sonst sieht die Inventur ihn nicht",
+            key in alleSchluesselImBaum())
+        assertFalse("'$key' ist Laufzeitzustand und darf nie exportiert werden",
+            ConfigBackupFilter.isExportable(key))
+    }
+
+    /**
      * Der einzige dynamisch zusammengesetzte Schluessel im Baum
      * (`BatteryOptimizationHelper`: "oem_hint_shown_<hersteller>") - er entzieht sich der Inventur
      * oben, weil im Quelltext kein Literal steht. Sein Praefix ist deshalb hier festgenagelt.

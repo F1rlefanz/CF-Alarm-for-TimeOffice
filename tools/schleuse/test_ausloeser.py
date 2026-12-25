@@ -25,6 +25,7 @@ Aufruf:
 """
 from __future__ import annotations
 
+import ntpath
 import os
 import sys
 import unittest
@@ -219,26 +220,31 @@ class AndererArbeitsordner(unittest.TestCase):
 
     def test_ziel_aus_C(self):
         z = pruefe_schleuse.ziel_verzeichnis("git -C ../wt/main push origin main", "C:/repo")
-        self.assertEqual(os.path.normpath(z), os.path.normpath("C:/wt/main"))
+        self.assertEqual(ntpath.normpath(z), ntpath.normpath("C:/wt/main"))
 
     def test_ziel_aus_cd_davor(self):
         z = pruefe_schleuse.ziel_verzeichnis('cd "C:/a b/wt" && git push origin main', "C:/repo")
-        self.assertEqual(os.path.normpath(z), os.path.normpath("C:/a b/wt"))
+        self.assertEqual(ntpath.normpath(z), ntpath.normpath("C:/a b/wt"))
 
     def test_letztes_cd_vor_dem_befehl_zaehlt(self):
         z = pruefe_schleuse.ziel_verzeichnis("cd /c/x; cd ../y && git merge z; cd /c/q", "C:/repo")
-        self.assertEqual(os.path.normpath(z), os.path.normpath("C:/y"))
+        self.assertEqual(ntpath.normpath(z), ntpath.normpath("C:/y"))
 
     def test_msys_pfad_wird_windows_pfad(self):
         z = pruefe_schleuse.ziel_verzeichnis("cd /c/Users/x/wt && git push", "C:/repo")
-        self.assertEqual(os.path.normpath(z), os.path.normpath("C:/Users/x/wt"))
+        self.assertEqual(ntpath.normpath(z), ntpath.normpath("C:/Users/x/wt"))
 
     def test_ohne_cd_und_C_kein_fremdes_ziel(self):
         self.assertIsNone(pruefe_schleuse.ziel_verzeichnis("git push origin main", "C:/repo"))
 
     def test_powershell_set_location(self):
         z = pruefe_schleuse.ziel_verzeichnis("Set-Location -Path 'D:\\wt'; git push", "C:/repo")
-        self.assertEqual(os.path.normpath(z), os.path.normpath("D:/wt"))
+        self.assertEqual(ntpath.normpath(z), ntpath.normpath("D:/wt"))
+
+    @unittest.skipIf(os.name == "nt", "POSIX-Pfade gibt es nur auf Linux/macOS")
+    def test_posix_basis_behaelt_posix_pfade(self):
+        z = pruefe_schleuse.ziel_verzeichnis("cd /c/wt && git push", "/home/x/repo")
+        self.assertEqual(z, "/c/wt")
 
 
 if __name__ == "__main__":

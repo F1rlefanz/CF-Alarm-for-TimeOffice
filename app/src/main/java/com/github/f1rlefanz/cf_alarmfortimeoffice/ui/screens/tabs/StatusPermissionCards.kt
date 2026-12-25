@@ -56,6 +56,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimDiagnostik
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceEntryPoint
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.RufVortagErinnerung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.TimeOfficeNachfassAbgleich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.SettingsLinkButton
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.hilfe.HilfeThema
@@ -695,18 +696,10 @@ internal fun TimeOfficeHealthCard() {
             if (startIntent != null) {
                 Spacer(Modifier.height(SpacingConstants.SPACING_SMALL))
                 Button(
-                    onClick = {
-                        // Erst oeffnen, dann planen: ging TimeOffice nicht auf, gibt es
-                        // nichts nachzufassen.
-                        val geoeffnet = try {
-                            context.startActivity(startIntent)
-                            true
-                        } catch (e: Exception) {
-                            Logger.e(LogTags.TIMEOFFICE_HEALTH, "Failed to launch TimeOffice", e)
-                            false
-                        }
-                        if (geoeffnet) TimeOfficeNachfassAbgleich.plane(context)
-                    }
+                    // Erst oeffnen, dann planen, dann die Rufdienst-Erinnerung wegnehmen - dieselbe
+                    // Funktion wie hinter dem Knopf der Erinnerung (#275). Ging TimeOffice nicht
+                    // auf, gibt es nichts nachzufassen.
+                    onClick = { TimeOfficeNachfassAbgleich.oeffneUndPlane(context) }
                 ) {
                     Text(TIMEOFFICE_OEFFNEN)
                 }
@@ -743,8 +736,11 @@ internal fun TimeOfficeHealthCard() {
     }
 }
 
-/** Beschriftung des Knopfs - der Satz darunter nennt ihn wortgleich. */
-internal const val TIMEOFFICE_OEFFNEN = "TimeOffice öffnen"
+/**
+ * Beschriftung des Knopfs - der Satz darunter nennt ihn wortgleich. Dieselbe wie der Aktions-Knopf
+ * der Rufdienst-Erinnerung; der Wert liegt in `service/` (kein `ui/`-Import dort).
+ */
+internal const val TIMEOFFICE_OEFFNEN = RufVortagErinnerung.AKTION_OEFFNEN
 
 /**
  * PURE, TESTBAR: der Satz unter "TimeOffice öffnen" - er verspricht die beiden Abgleiche nur, wenn

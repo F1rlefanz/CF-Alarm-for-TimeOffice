@@ -7,13 +7,15 @@ import android.content.Intent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.ExakteAlarme
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.Logger
+import com.github.f1rlefanz.cf_alarmfortimeoffice.util.TimeOfficeHealthHelper
 import dagger.hilt.android.EntryPointAccessors
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
 /**
  * Zwei einmalige Kalender-Abgleiche, nachdem der Nutzer ueber den Knopf "TimeOffice öffnen" (Karte
- * "TimeOffice-Zuverlässigkeit" im Status-Tab) TimeOffice geoeffnet hat.
+ * "TimeOffice-Zuverlässigkeit" im Status-Tab oder Aktions-Knopf der Rufdienst-Erinnerung, #275)
+ * TimeOffice geoeffnet hat. Beide Wege laufen ueber [oeffneUndPlane].
  *
  * ANLASS (Befund 12.10.2026, am Fairphone belegt): TimeOffice traegt einen geaenderten Dienstplan
  * erst in den Google-Kalender ein, wenn man die App OEFFNET - seine Meldung "Dienstplanänderung"
@@ -85,6 +87,65 @@ object TimeOfficeNachfassAbgleich {
         Termin(REQUEST_CODE_ERSTER, jetzt + ERSTER_ABSTAND_MS),
         Termin(REQUEST_CODE_ZWEITER, jetzt + ZWEITER_ABSTAND_MS)
     )
+
+    /**
+     * "TimeOffice öffnen und nachfassen" - die EINE Funktion hinter dem Knopf im Status-Tab und
+     * hinter der Trampolin-Activity der Rufdienst-Erinnerung (#275), damit beide gleich ablaufen:
+     * erst TimeOffice oeffnen (Intent aus [TimeOfficeHealthHelper.createLaunchIntent]); NUR bei
+     * Erfolg [plane] und die Erinnerung wegnehmen.
+     *
+     * Die Erinnerung geht ueber [RufVortagErinnerung.nimmWeg], NICHT ueber `zieheZurueck()`: das
+     * loeschte den Merker, und der naechste Stundenlauf zeigte sie wieder - gegen "geoeffnet heisst
+     * erledigt". Auch ohne gezeigte Erinnerung harmlos (cancel einer nicht vorhandenen Meldung).
+     *
+     * @return `true` nur, wenn TimeOffice geoeffnet wurde. `false` heisst: kein startbares TimeOffice
+     * oder der Start warf - dann ist nichts geplant und nichts weggenommen. Wirft nie.
+     */
+    fun oeffneUndPlane(context: Context): Boolean = oeffneUndPlane(
+        oeffne = {
+            val intent = TimeOfficeHealthHelper.createLaunchIntent(context)
+            if (intent == null) {
+                false
+            } else {
+                context.startActivity(intent)
+                true
+            }
+        },
+        plane = { plane(context) },
+        nimmErinnerungWeg = { RufVortagErinnerung.nimmWeg(context) }
+    )
+
+    /**
+     * Wie [oeffneUndPlane], mit eingespeisten Schritten fuer den Unit-Test (Muster
+     * [plane]`(context, istPausiert)`). Reihenfolge ist der Vertrag: oeffnen, DANN planen, DANN
+     * wegnehmen - ging TimeOffice nicht auf, gibt es nichts nachzufassen und nichts wegzunehmen.
+     */
+    internal fun oeffneUndPlane(
+        oeffne: () -> Boolean,
+        plane: () -> Unit,
+        nimmErinnerungWeg: () -> Unit
+    ): Boolean {
+        val geoeffnet = try {
+            oeffne()
+        } catch (e: Exception) {
+            Logger.e(LogTags.TIMEOFFICE_HEALTH, "Failed to launch TimeOffice", e)
+            false
+        }
+        if (!geoeffnet) return false
+        // plane() wirft selbst nie - und selbst ein Wurf darf das Wegnehmen nicht verhindern:
+        // TimeOffice IST aufgegangen, die Erinnerung ist erledigt.
+        try {
+            plane()
+        } catch (e: Exception) {
+            Logger.e(LogTags.MAINTENANCE, "TimeOffice-Nachfass konnte nicht geplant werden", e)
+        }
+        try {
+            nimmErinnerungWeg()
+        } catch (e: Exception) {
+            Logger.w(LogTags.MAINTENANCE, "Rufdienst-Erinnerung konnte nach dem Oeffnen nicht weggenommen werden", e)
+        }
+        return true
+    }
 
     /**
      * Stellt beide Abgleiche ab jetzt - ausser waehrend der Master-Pause. Wirft nie: der Aufrufer

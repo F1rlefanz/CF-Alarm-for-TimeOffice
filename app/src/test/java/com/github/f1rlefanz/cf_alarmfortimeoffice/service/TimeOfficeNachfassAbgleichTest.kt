@@ -1,9 +1,13 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.service
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -197,5 +201,142 @@ class TimeOfficeNachfassAbgleichTest {
         // Unlesbare Pause im eingespeisten Leser: lieber nichts stellen als werfen. (Der echte
         // Leser `pausiert()` faengt selbst und meldet "nicht pausiert".)
         verify(alarmManager, never()).setExactAndAllowWhileIdle(any(), any(), anyOrNull())
+    }
+
+    // --- oeffneUndPlane(): die gemeinsame Funktion hinter Status-Knopf und Erinnerung (#275) ----
+    // Beide Knoepfe muessen GLEICH ablaufen: oeffnen, NUR bei Erfolg planen UND die Erinnerung
+    // wegnehmen. Am Emulator fehlt TimeOffice, der Status-Knopf erscheint dort nie - der Zweig MIT
+    // TimeOffice ist deshalb nur hier belegt.
+
+    @Test
+    fun `oeffneUndPlane - Erfolg oeffnet, plant, nimmt die Erinnerung weg, in dieser Reihenfolge`() {
+        val ablauf = mutableListOf<String>()
+
+        val ergebnis = TimeOfficeNachfassAbgleich.oeffneUndPlane(
+            oeffne = { ablauf += "oeffne"; true },
+            plane = { ablauf += "plane" },
+            nimmErinnerungWeg = { ablauf += "weg" }
+        )
+
+        assertTrue(ergebnis)
+        assertEquals(listOf("oeffne", "plane", "weg"), ablauf)
+    }
+
+    @Test
+    fun `oeffneUndPlane - kein startbares TimeOffice - keine Planung, kein Wegnehmen, false`() {
+        val ablauf = mutableListOf<String>()
+
+        val ergebnis = TimeOfficeNachfassAbgleich.oeffneUndPlane(
+            oeffne = { ablauf += "oeffne"; false },
+            plane = { ablauf += "plane" },
+            nimmErinnerungWeg = { ablauf += "weg" }
+        )
+
+        assertFalse(ergebnis)
+        assertEquals(listOf("oeffne"), ablauf)
+    }
+
+    @Test
+    fun `oeffneUndPlane - wirft der Start, ist nichts geplant und nichts weggenommen - und nichts geworfen`() {
+        val ablauf = mutableListOf<String>()
+
+        val ergebnis = TimeOfficeNachfassAbgleich.oeffneUndPlane(
+            oeffne = { throw SecurityException("Start verboten") },
+            plane = { ablauf += "plane" },
+            nimmErinnerungWeg = { ablauf += "weg" }
+        )
+
+        assertFalse(ergebnis)
+        assertTrue("Nichts darf nach einem gescheiterten Start laufen: $ablauf", ablauf.isEmpty())
+    }
+
+    @Test
+    fun `oeffneUndPlane - TimeOffice ist aufgegangen, also wird auch bei Fehlern in plane oder Wegnehmen weitergemacht`() {
+        val ablauf = mutableListOf<String>()
+
+        val planeWirft = TimeOfficeNachfassAbgleich.oeffneUndPlane(
+            oeffne = { true },
+            plane = { throw IllegalStateException("plane kaputt") },
+            nimmErinnerungWeg = { ablauf += "weg" }
+        )
+        val wegWirft = TimeOfficeNachfassAbgleich.oeffneUndPlane(
+            oeffne = { true },
+            plane = { ablauf += "plane" },
+            nimmErinnerungWeg = { throw IllegalStateException("cancel kaputt") }
+        )
+
+        assertTrue(planeWirft)
+        assertTrue(wegWirft)
+        assertEquals(listOf("weg", "plane"), ablauf)
+    }
+
+    /** Ein Context, der TimeOffice startbar macht (oder nicht) und Alarme und Meldungen zaehlt. */
+    private class OeffneUmgebung(timeOfficeStartbar: Boolean) {
+        val alarmManager = mock<AlarmManager>()
+        val meldungen = mock<NotificationManager>()
+        val launchIntent = mock<Intent>()
+        val context = mock<Context>()
+        val gebaut = mutableListOf<Int>()
+
+        init {
+            val paketManager = mock<PackageManager>()
+            whenever(paketManager.getLaunchIntentForPackage("de.pradtke.timeoffice"))
+                .thenReturn(if (timeOfficeStartbar) launchIntent else null)
+            whenever(context.packageManager).thenReturn(paketManager)
+            whenever(context.getSystemService(Context.ALARM_SERVICE)).thenReturn(alarmManager)
+            whenever(context.getSystemService(NotificationManager::class.java)).thenReturn(meldungen)
+        }
+
+        fun <T> mitPendingIntents(block: () -> T): T =
+            Mockito.mockStatic(PendingIntent::class.java).use { statisch ->
+                statisch.`when`<PendingIntent> {
+                    PendingIntent.getBroadcast(anyOrNull(), anyInt(), anyOrNull(), anyInt())
+                }.thenAnswer { aufruf ->
+                    gebaut += aufruf.getArgument<Int>(1)
+                    mock<PendingIntent>()
+                }
+                block()
+            }
+    }
+
+    @Test
+    fun `oeffneUndPlane(context) mit startbarem TimeOffice - Start, beide Alarme, Erinnerung weg`() {
+        val umgebung = OeffneUmgebung(timeOfficeStartbar = true)
+
+        val ergebnis = umgebung.mitPendingIntents { TimeOfficeNachfassAbgleich.oeffneUndPlane(umgebung.context) }
+
+        assertTrue(ergebnis)
+        verify(umgebung.context).startActivity(umgebung.launchIntent)
+        // Beide Nachfass-Slots auf ihren festen Request-Codes - nichts auf der 6h-Kette.
+        verify(umgebung.alarmManager, times(2)).setExactAndAllowWhileIdle(eq(AlarmManager.RTC_WAKEUP), any(), any())
+        assertEquals(listOf(8804, 8805), umgebung.gebaut)
+        // cancel der Meldung 2205 - und KEIN anderes cancel (zieheZurueck loeschte den Merker).
+        verify(umgebung.meldungen).cancel(RufVortagErinnerung.NOTIFICATION_ID)
+        assertEquals(2205, RufVortagErinnerung.NOTIFICATION_ID)
+    }
+
+    @Test
+    fun `oeffneUndPlane(context) ohne startbares TimeOffice - nichts gestartet, nichts geplant, nichts weggenommen`() {
+        val umgebung = OeffneUmgebung(timeOfficeStartbar = false)
+
+        val ergebnis = umgebung.mitPendingIntents { TimeOfficeNachfassAbgleich.oeffneUndPlane(umgebung.context) }
+
+        assertFalse(ergebnis)
+        verify(umgebung.context, never()).startActivity(anyOrNull())
+        verify(umgebung.alarmManager, never()).setExactAndAllowWhileIdle(any(), any(), anyOrNull())
+        assertTrue(umgebung.gebaut.isEmpty())
+        verify(umgebung.meldungen, never()).cancel(anyInt())
+    }
+
+    @Test
+    fun `oeffneUndPlane(context) - wirft startActivity, ist nichts geplant und nichts weggenommen`() {
+        val umgebung = OeffneUmgebung(timeOfficeStartbar = true)
+        whenever(umgebung.context.startActivity(anyOrNull())).thenThrow(SecurityException("Start verboten"))
+
+        val ergebnis = umgebung.mitPendingIntents { TimeOfficeNachfassAbgleich.oeffneUndPlane(umgebung.context) }
+
+        assertFalse(ergebnis)
+        verify(umgebung.alarmManager, never()).setExactAndAllowWhileIdle(any(), any(), anyOrNull())
+        verify(umgebung.meldungen, never()).cancel(anyInt())
     }
 }

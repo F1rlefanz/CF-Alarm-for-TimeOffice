@@ -240,7 +240,7 @@ class TagesleisteTest {
         val folge = mutableListOf<Int>()
         var jetzt = span.startTime - 120_000L
         while (true) {
-            val naechste = RufbereitschaftAbfrage.naechsteAbfrage(listOf(span), setOf(span.shiftName), jetzt) ?: break
+            val naechste = RufbereitschaftAbfrage.naechsteAbfrage(listOf(span), setOf(span.shiftName), jetzt, berlin) ?: break
             folge += dz.beginnMin + ((naechste - span.startTime) / 60_000L).toInt()
             jetzt = naechste
         }

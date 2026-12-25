@@ -109,6 +109,7 @@ class RufbereitschaftAbfrage @Inject constructor(
             spans: List<ShiftSpan>,
             onCallNames: Set<String>,
             now: Long,
+            zone: ZoneId,
             intervallMs: Long = INTERVALL_MS,
             mindestAbstandMs: Long = MINDEST_ABSTAND_MS
         ): Long? {
@@ -178,9 +179,12 @@ class RufbereitschaftAbfrage @Inject constructor(
             }
             // Ein freigegebener Tag ist kein Dienst - also auch keine Rufbereitschaft. Dieselbe
             // Funktion wie bei Dimmer und DND, damit ein Tag nicht hier frei ist und dort nicht.
-            val wirksam = FreieTageStore.filtereSpannen(spans, freieTageStore.freieTageNow(), ZoneId.systemDefault())
+            // EINE Zone fuer beide: der Tag, der freigegeben ist, und der Vortag, an dem die Kette
+            // um 18:00 beginnt, muessen auf derselben Wanduhr liegen.
+            val zone = ZoneId.systemDefault()
+            val wirksam = FreieTageStore.filtereSpannen(spans, freieTageStore.freieTageNow(), zone)
 
-            val next = naechsteAbfrage(wirksam, onCallNames, System.currentTimeMillis())
+            val next = naechsteAbfrage(wirksam, onCallNames, System.currentTimeMillis(), zone)
             if (next == null) {
                 cancel()
                 return

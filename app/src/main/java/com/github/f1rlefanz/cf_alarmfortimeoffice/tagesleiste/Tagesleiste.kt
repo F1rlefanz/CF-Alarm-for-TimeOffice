@@ -131,8 +131,9 @@ enum class Hinweis(val text: String) {
  * @param balken alle Balken, gekappt auf 0..2880; ohne Balken ausserhalb des Fensters.
  * @param weckpunkte hoechstens einer; leer bei Wecker aus, Krank, Ignorieren, ungueltiger Weckzeit
  *   und einem Wecker, der ausserhalb des Fensters liegt.
- * @param rufAbfragen die Zeitpunkte der stuendlichen Kalender-Abfrage (Beginn + k * 1 h, solange
- *   vor dem Ende); nur bei Rufbereitschaft mit Dienstzeit.
+ * @param rufAbfragen die Zeitpunkte der stuendlichen Kalender-Abfrage: ab 18:00 am Vortag (Minute 0)
+ *   stuendlich bis zum Beginn, dann Beginn + k * 1 h, solange vor dem Ende; nur bei Rufbereitschaft
+ *   mit Dienstzeit.
  * @param ereignisse nach Zeit sortiert, nur was im Fenster liegt.
  */
 data class Tagesleiste(
@@ -148,6 +149,12 @@ data class Tagesleiste(
 }
 
 private const val STUNDE_MIN = 60
+
+/** 18:00 am Vortag - der linke Rand der Leiste und der Beginn der Ruf-Abfrage. */
+private const val VORTAG_BEGINN_MIN = 0
+
+/** Das Ereignis, das die Erinnerung an TimeOffice (#274) auf der Leiste ankuendigt. */
+private const val ERINNERUNG_TEXT = "Erinnerung: TimeOffice kurz öffnen"
 
 /** Ein Balken in ungekappter Form - die Ereignisse brauchen die echten Grenzen. */
 private data class Stueck(
@@ -214,9 +221,12 @@ private fun TagesleisteEingabe.rechne(): Tagesleiste {
         }
     }
     if (rufDienstzeit != null) {
+        // Die Abfrage beginnt um 18:00 am Vortag (Minute 0, SPEC E13, Kette aus #272), nicht erst mit
+        // dem Eintrag: Spur und Beginn-Ereignis stehen am linken Rand. Das Ende ist wie bisher das
+        // Ende der Dienstzeit.
         stuecke += Stueck(
-            Spur.RUF_ABFRAGE, rufDienstzeit.beginnMin, rufDienstzeit.endeMin,
-            an = "Rufbereitschaft: Kalender wird stündlich geprüft",
+            Spur.RUF_ABFRAGE, VORTAG_BEGINN_MIN, rufDienstzeit.endeMin,
+            an = "Rufbereitschaft: Kalender wird ab jetzt stündlich geprüft",
             aus = "Stündliche Prüfung endet"
         )
     }
@@ -242,6 +252,9 @@ private fun TagesleisteEingabe.rechne(): Tagesleiste {
     val ereignisse = buildList {
         stuecke.forEach { s ->
             if (s.an != null && s.von in 0 until TAGESLEISTE_MIN) add(Ereignis(s.von, s.spur, zeitText(s.von), s.an))
+            // Die Erinnerung (#274) kommt mit der ersten Abfrage um 18:00 am Vortag: direkt nach
+            // deren Beginn-Ereignis, damit beide beieinander stehen.
+            if (s.spur == Spur.RUF_ABFRAGE) add(Ereignis(s.von, s.spur, zeitText(s.von), ERINNERUNG_TEXT))
             if (s.aus != null && s.bis in 0 until TAGESLEISTE_MIN) add(Ereignis(s.bis, s.spur, zeitText(s.bis), s.aus))
         }
         weckpunkte.forEach { w ->
@@ -263,12 +276,16 @@ private fun TagesleisteEingabe.rechne(): Tagesleiste {
 
 
 /**
- * Der Raster der stuendlichen Kalender-Abfrage: Beginn + k * 1 h, solange vor dem Ende. Ab dem Ende
- * zaehlt kein Termin mehr. Die Kette selbst steht in `RufbereitschaftAbfrage` und bleibt unberuehrt;
- * `TagesleisteTest` haelt beide gegeneinander.
+ * Der Raster der stuendlichen Kalender-Abfrage, wie ihn die Kette in `RufbereitschaftAbfrage` fuer
+ * EINE Spanne kennt (#272): erst das Vortagsraster (18:00 am Vortag = Minute 0, dann stuendlich, bis
+ * ausschliesslich zum Beginn), dann Beginn + k * 1 h, solange vor dem Ende. Ab dem Ende zaehlt kein
+ * Termin mehr. Die Kette selbst bleibt unberuehrt; `TagesleisteTest` haelt beide gegeneinander.
  */
-private fun rufRaster(dienstzeit: Dienstzeit): List<Int> =
-    generateSequence(dienstzeit.beginnMin) { it + STUNDE_MIN }.takeWhile { it < dienstzeit.endeMin }.toList()
+private fun rufRaster(dienstzeit: Dienstzeit): List<Int> {
+    val vortag = generateSequence(VORTAG_BEGINN_MIN) { it + STUNDE_MIN }.takeWhile { it < dienstzeit.beginnMin }
+    val spanne = generateSequence(dienstzeit.beginnMin) { it + STUNDE_MIN }.takeWhile { it < dienstzeit.endeMin }
+    return (vortag + spanne).toList()
+}
 
 /**
  * Kuerzt jeden Bereich, in dem der Ruf-Cutoff liegt, auf den Cutoff - ueber dieselben Funktionen wie

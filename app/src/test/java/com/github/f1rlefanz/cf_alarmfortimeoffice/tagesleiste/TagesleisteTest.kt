@@ -5,6 +5,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.RufbereitschaftAbfrage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -205,11 +206,14 @@ class TagesleisteTest {
 
         val folge = folgeDerKette(span, dz)
         assertEquals(folge, leiste.rufAbfragen)
-        // Und gegen Literale: 21:30, 22:30 ... 06:30 am Folgetag.
-        assertEquals(10, leiste.rufAbfragen.size)
-        assertEquals(1650, leiste.rufAbfragen.first())
+        // Und gegen Literale (#273, SPEC E13): das Vortagsraster 18:00, 19:00 ... 21:00 (Minute 0 bis
+        // 1620), dann das Raster der Spanne 21:30, 22:30 ... 06:30 am Folgetag - die Naht 1620 -> 1650
+        // ist KEIN Stundenabstand, genau wie in der Kette.
+        assertEquals(28 + 10, leiste.rufAbfragen.size)
+        assertEquals(0, leiste.rufAbfragen.first())
+        assertEquals(listOf(1560, 1620, 1650, 1710), leiste.rufAbfragen.subList(26, 30))
         assertEquals(2190, leiste.rufAbfragen.last())
-        assertEquals(listOf(1650 to 2220), leiste.balkenVon(Spur.RUF_ABFRAGE))
+        assertEquals(listOf(0 to 2220), leiste.balkenVon(Spur.RUF_ABFRAGE))
     }
 
     @Test
@@ -228,23 +232,66 @@ class TagesleisteTest {
         val leiste = tagesleiste(eingabe(kategorie = ShiftKategorie.RUFBEREITSCHAFT, name = "AD", dienstzeit = dz))
 
         assertEquals(folgeDerKette(span, dz), leiste.rufAbfragen)
-        // 22:00 ... 05:00 = acht Punkte; 06:00 (Minute 2160) ist das Ende und faellt weg.
-        assertEquals(listOf(1680, 1740, 1800, 1860, 1920, 1980, 2040, 2100), leiste.rufAbfragen)
+        // Vortagsraster 18:00 ... 21:00 (0 bis 1620), dann 22:00 ... 05:00 (1680 bis 2100) = eine
+        // lueckenlose Stundenfolge; 06:00 (Minute 2160) ist das Ende und faellt weg.
+        assertEquals((0..2100 step 60).toList(), leiste.rufAbfragen)
+        assertFalse(2160 in leiste.rufAbfragen)
     }
 
     /**
-     * Die Folge der echten Kette ueber [span]: erster Termin der Beginn, danach stuendlich, ab dem
-     * Ende keiner mehr - jeweils als Minute der Leiste.
+     * Die Folge der echten Kette ueber [span]: erster Termin 18:00 am Vortag, stuendlich bis zum
+     * Beginn, dann der Beginn und stuendlich ab ihm, ab dem Ende keiner mehr - jeweils als Minute der
+     * Leiste. Gestartet wird zwei Minuten VOR 18:00 am Vortag (Minute 0 liegt `dz.beginnMin` Minuten
+     * vor dem Beginn); der Abstand ist immer ganze Minuten, die Division also auch bei negativem
+     * Vorzeichen exakt.
      */
     private fun folgeDerKette(span: ShiftSpan, dz: Dienstzeit): List<Int> {
         val folge = mutableListOf<Int>()
-        var jetzt = span.startTime - 120_000L
+        var jetzt = span.startTime - dz.beginnMin * 60_000L - 120_000L
         while (true) {
             val naechste = RufbereitschaftAbfrage.naechsteAbfrage(listOf(span), setOf(span.shiftName), jetzt, berlin) ?: break
             folge += dz.beginnMin + ((naechste - span.startTime) / 60_000L).toInt()
             jetzt = naechste
         }
         return folge
+    }
+
+    @Test
+    fun `Rufbereitschaft fragt ab 18 Uhr am Vortag ab und erinnert an TimeOffice`() {
+        // Ruf 07:00 bis 07:00 (#273, SPEC E13): die Spur beginnt am linken Rand (Minute 0 = 18:00 am
+        // Vortag), nicht erst um 07:00 (Minute 780), und endet wie bisher am Ende der Dienstzeit.
+        val leiste = tagesleiste(eingabe(kategorie = ShiftKategorie.RUFBEREITSCHAFT, name = "AD", dienstzeit = ruf))
+
+        assertEquals(listOf(0 to 2220), leiste.balkenVon(Spur.RUF_ABFRAGE))
+        // Vortagsraster 18:00 ... 06:00 und Raster der Spanne 07:00 ... 06:00 am Folgetag gehen ohne
+        // Luecke und ohne Doppelung ineinander ueber: 0, 60, ... 2160 (das Ende 2220 zaehlt nicht mehr).
+        assertEquals(0, leiste.rufAbfragen.first())
+        assertEquals((0..2160 step 60).toList(), leiste.rufAbfragen)
+        assertEquals(
+            listOf(
+                "Vortag 18:00" to "Rufbereitschaft: Kalender wird ab jetzt stündlich geprüft",
+                "Vortag 18:00" to "Erinnerung: TimeOffice kurz öffnen",
+                "Folgetag 07:00" to "Stündliche Prüfung endet"
+            ),
+            leiste.ereignisseVon(Spur.RUF_ABFRAGE)
+        )
+        // Der Eintrag selbst beginnt weiter um 07:00 - nur die Abfrage ist frueher.
+        assertEquals(listOf(780 to 2220), leiste.balkenVon(Spur.EINTRAG))
+
+        // Ohne Dienstzeit (kein Termin im Kalender) bleibt alles wie heute: keine Spur, keine Erinnerung.
+        val ohne = tagesleiste(eingabe(kategorie = ShiftKategorie.RUFBEREITSCHAFT, name = "AD", dienstzeit = null))
+        assertTrue(ohne.balkenVon(Spur.RUF_ABFRAGE).isEmpty())
+        assertTrue(ohne.ereignisseVon(Spur.RUF_ABFRAGE).isEmpty())
+
+        // Dienst und Urlaub: weder Spur noch Erinnerung.
+        listOf(
+            eingabe(kategorie = ShiftKategorie.DIENST, dienstzeit = ruf),
+            eingabe(kategorie = ShiftKategorie.URLAUB, dienstzeit = null)
+        ).forEach {
+            val andere = tagesleiste(it)
+            assertTrue(andere.balkenVon(Spur.RUF_ABFRAGE).isEmpty())
+            assertTrue(andere.ereignisseVon(Spur.RUF_ABFRAGE).isEmpty())
+        }
     }
 
     @Test

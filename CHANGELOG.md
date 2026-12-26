@@ -27,7 +27,28 @@ Schreibkonventionen (der Generator verlässt sich darauf):
 - `### 🐛 Behoben` — Rubrik, mit Emoji wie bisher.
 - `- **Kurzfassung:** Erklärung` — ein Eintrag.
 
-## 🆕 Version 1.59.0 (Aktuell – interne Alpha)
+## 🆕 Version 1.60.0 (Aktuell – interne Alpha)
+
+**Stand:** Dezember 2026
+
+_Licht stellst du jetzt direkt am Schichttyp ein – deine Hue-Regeln ziehen beim Update dorthin um, und ein stummer Wecker ist jetzt ein Lichtwecker._
+
+### ✨ Neu
+
+- **Licht am Schichttyp:** Auf der Seite eines Schichttyps siehst du unter „Licht (Hue)“ seine Lichtregeln, schaltest sie einzeln an und aus, legst neue an, bearbeitest oder entfernst sie. Änderungen am Licht gelten sofort, und nach dem Regel-Editor kommst du zur Seite des Typs zurück.
+- **Stummer Wecker als Lichtwecker:** Deine Hue-Lichtregeln laufen jetzt auch bei einem stummen Wecker, samt Sonnenaufgang davor. Ton, Vibration und Vollbild bleiben aus.
+- **Licht auf einen Blick:** Die Leiste „So läuft ein Tag“ und die Liste der Schichttypen zeigen beim Licht genau die Regeln des jeweiligen Typs. Ist keine Hue-Bridge eingerichtet, sagt die Karte das; lässt sich die Einrichtung gerade nicht lesen, steht dort „nicht lesbar“.
+
+### 🎨 Feinschliff
+
+- **Deine Hue-Regeln ziehen mit um:** Beim ersten Start übernimmt die App deine Lichtregeln an die Schichttypen. Eine Regel für alle Schichten bekommt jeder Typ, der wecken kann. An einem Typ mit stummem Wecker kommen die Regeln ausgeschaltet an, damit dort nicht plötzlich Licht angeht – einschalten kannst du sie am Typ. Der Sonnenaufgang vor dem Wecker wird gleich neu geplant. Dein bisheriger Stand bleibt unverändert gespeichert. Klappt die Übernahme nicht, sagt dir der System-Status das, und die App versucht es von selbst erneut.
+- **Bereich „Philips Hue“ zeigt Bridge und Lampen:** Die Liste aller Regeln und „Neue Regel“ gibt es dort nicht mehr; „Regel testen“ findest du im Regel-Editor. Den Zusatz „nur bei Dunkelheit“ nennt die Liste der Schichttypen. Findet die App eine Lampe auf deiner Bridge nicht, nennt die Warnung den Schichttyp, und ein Tipp öffnet ihn.
+- **Lampen werden wiedergefunden:** Nach einem Wechsel der Hue-Bridge oder dem Einspielen einer Sicherung findet die App die Lampen deiner Lichtregeln über ihren Namen wieder.
+- **Hinweise vollständig:** Die Hinweise beim Einordnen eines Kalender-Codes und in den Einstellungen nennen jetzt alles, was du am Schichttyp einstellst: Wecker, Dimmen, „Nicht stören“ und Licht. Bei „Urlaub“ steht wieder, dass er auf Wunsch ganz ohne Wecker und Dimmer auskommt.
+- **Rückfrage beim Zurücksetzen:** „Auf Standardwerte zurücksetzen“ nennt jetzt auch die Lichtregeln der Typen, die dabei verloren gehen.
+- **Einheitliche Auswahl auf der Typ-Seite:** Die Chips für die Tage im Dienstblock („Erster Tag im Block“, „Mittendrin“ …) zeigen die Auswahl jetzt genauso deutlich wie die Chips beim Dimmen, und das „ד zum Entfernen eines Dimm-Fensters ist so gedämpft wie das einer Lichtregel.
+
+## Version 1.59.0
 
 **Stand:** November 2026
 

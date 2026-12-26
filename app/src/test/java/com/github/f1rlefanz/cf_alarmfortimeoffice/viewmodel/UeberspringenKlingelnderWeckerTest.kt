@@ -144,7 +144,10 @@ class UeberspringenKlingelnderWeckerTest {
     @Test
     fun `Die Erklaerung nennt Rufdienst-Abfrage, spaetere Dienstplan-Aenderungen und eigene Wecker`() {
         // Die drei Nebenwirkungen, die man sonst nur am Geraet sieht - Belege an der Konstante.
-        assertTrue(DIENST_FAELLT_AUS_ERKLAERUNG.contains("Rufdienst-Abfrage entfällt"))
+        // Bewusste Aenderung (#276, E13): die Freigabe nimmt auch die Erinnerung am Vortag weg.
+        assertTrue(
+            DIENST_FAELLT_AUS_ERKLAERUNG.contains("Rufdienst-Abfrage und die Erinnerung am Vortag entfallen")
+        )
         assertTrue(DIENST_FAELLT_AUS_ERKLAERUNG.contains("auch nicht nach späteren Änderungen im Dienstplan"))
         assertTrue(DIENST_FAELLT_AUS_ERKLAERUNG.contains("Deine eigenen Wecker bleiben"))
         assertTrue(DIENST_FAELLT_AUS_ERKLAERUNG.contains("Termin im Kalender"))
@@ -161,10 +164,12 @@ class UeberspringenKlingelnderWeckerTest {
     @Test
     fun `Die Erklaerung schreibt echte Umlaute`() {
         // Projektregel fuer Nutzertexte: echte Umlaute, keine Ersatzschreibung.
-        listOf("stündliche", "entfällt", "späteren", "Änderungen", "fällt").forEach { wort ->
+        // „entfällt“/„fällt“ standen im Satz zur Rufdienst-Abfrage (jetzt „entfallen“, #276): die
+        // Umlaut-Probe laeuft ueber „zählt“ und „stören“, die weiterhin im Text stehen.
+        listOf("stündliche", "zählt", "späteren", "Änderungen", "stören").forEach { wort ->
             assertTrue("'$wort' fehlt", DIENST_FAELLT_AUS_ERKLAERUNG.contains(wort))
         }
-        listOf("stuendliche", "entfaellt", "spaeteren", "Aenderungen", "faellt").forEach { ersatz ->
+        listOf("stuendliche", "zaehlt", "spaeteren", "Aenderungen", "stoeren").forEach { ersatz ->
             assertFalse("Ersatzschreibung '$ersatz'", DIENST_FAELLT_AUS_ERKLAERUNG.contains(ersatz))
         }
     }

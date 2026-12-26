@@ -76,8 +76,9 @@ object ShiftDefinitionTexte {
 
     const val RUFBEREITSCHAFT_HINWEIS =
         "An Tagen mit dieser Schicht kannst du kurzfristig zu einem Dienst abgerufen werden. " +
-            "CF-Alarm fragt den Kalender dann stündlich ab statt alle 6 Stunden, damit ein " +
-            "nachgetragener Dienst noch rechtzeitig einen Wecker bekommt – Google Kalender und " +
+            "CF-Alarm fragt den Kalender dann stündlich ab statt alle 6 Stunden – schon ab 18 Uhr " +
+            "am Vortag – und erinnert dich um 18 Uhr daran, TimeOffice kurz zu öffnen. So bekommt " +
+            "ein nachgetragener Dienst noch rechtzeitig einen Wecker: Google Kalender und " +
             "TimeOffice melden Änderungen nicht von selbst. Außerdem endet „Nicht stören“ an " +
             "diesen Tagen spätestens zu der Uhrzeit, die bei „Nicht stören“ unter " +
             "„Endet spätestens um“ steht."
@@ -130,14 +131,18 @@ object ShiftDefinitionTexte {
     //   (`uebernommeneRufTermine`, #172). Seine Spanne bleibt, und aus ihr lesen die stuendliche
     //   Ruf-Abfrage und das Ende von „Nicht stoeren“. Der Prototyp sagt „dessen Wecker und Einstellungen -
     //   nicht die von hier“; Dimmer und „Nicht stoeren“ des Ruf-Typs wirken heute weiter.
+    // - Die Abfrage beginnt 18:00 am Vortag (`RufbereitschaftAbfrage.VORTAG_AB`, #272), und um 18:00
+    //   erinnert `RufVortagErinnerung` an TimeOffice (#274, SPEC E13); der Prototyp kennt beides noch
+    //   nicht, die Saetze stehen hier wie im Code (#276).
     // - Krank: „der Dienst-Wecker entfaellt“ stimmt; „es gilt das hier Eingestellte“ nicht, Krank hat
     //   bis Etappe 6 keinen Wecker-Block.
     // - Ignorieren: ein ignorierter Termin zaehlt an einem sonst leeren Tag nicht als Eintrag
     //   (`tageOhneEintrag`, #173), und die App schlaegt seinen Code nicht vor (#167).
     const val SONDERFALL_RUF_TITEL = "Sonderfall Rufbereitschaft"
     const val SONDERFALL_RUF_PRUEFUNG =
-        "Die App prüft an diesen Tagen stündlich den Kalender, weil Google Kalender und TimeOffice " +
-            "einen nachgetragenen Dienst nicht von selbst melden."
+        "Die App prüft an diesen Tagen und schon ab 18 Uhr am Vortag stündlich den Kalender, weil " +
+            "Google Kalender und TimeOffice einen nachgetragenen Dienst nicht von selbst melden. " +
+            "Um 18 Uhr erinnert sie dich daran, TimeOffice kurz zu öffnen."
     const val SONDERFALL_RUF_EINSATZ =
         "Wird ein Einsatz als Dienst nachgetragen, gilt für den Tag die Wecker-Einstellung dieses " +
             "Dienstes – nicht die von hier. Die stündliche Prüfung und das Ende von „Nicht stören“ bleiben."

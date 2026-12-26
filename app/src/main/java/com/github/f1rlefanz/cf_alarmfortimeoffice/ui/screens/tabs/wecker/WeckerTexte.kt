@@ -237,9 +237,12 @@ internal fun kaertchenText(kaertchen: Kaertchen): String = when (kaertchen) {
     Kaertchen.RUFBEREITSCHAFT -> "stündliche Kalender-Abfrage"
 }
 
-/** Die Beschriftung der Rufbereitschaft im Bottom-Sheet - dieselbe Wirkung wie das Kaertchen. */
+/**
+ * Die Beschriftung der Rufbereitschaft im Bottom-Sheet - dieselbe Wirkung wie das Kaertchen. „Schon ab
+ * 18 Uhr am Vortag“: die Abfrage beginnt mit dem Vortagsraster (`RufbereitschaftAbfrage`, #272, #276).
+ */
 internal const val RUFBEREITSCHAFT_BESCHREIBUNG: String =
-    "Rufbereitschaft: die App fragt stündlich den Kalender ab."
+    "Rufbereitschaft: die App fragt stündlich den Kalender ab – schon ab 18 Uhr am Vortag."
 
 /**
  * Was „Dienst fällt aus“ bewirkt - steht direkt am Knopf (Skill: ein Hinweis zu einem Knopf steht
@@ -255,8 +258,10 @@ internal const val RUFBEREITSCHAFT_BESCHREIBUNG: String =
  *  - "„Nicht stören“ und Dimmen richten sich nicht mehr nach dem Dienst, der Tag zaehlt als
  *    freier Tag": `FreieTageStore.filtereSpannen` nimmt die Spannen des Tages heraus. Bewusst
  *    NICHT "kein Dimmen": eine Regel fuer freie Tage wirkt an diesem Tag weiter.
- *  - "stuendliche Rufdienst-Abfrage entfaellt": `RufbereitschaftAbfrage.reschedule()` filtert
- *    ueber dieselbe Funktion, `TagFreigabeUseCase` plant sie beim Freigeben neu.
+ *  - "stuendliche Rufdienst-Abfrage und die Erinnerung am Vortag entfallen":
+ *    `RufbereitschaftAbfrage.reschedule()` filtert ueber dieselbe Funktion, `TagFreigabeUseCase` plant
+ *    sie beim Freigeben neu, und die Erinnerung haengt an dieser Kette (`RufVortagErinnerung.gleicheAb`
+ *    im `reschedule()`, #274/#275): ohne Spanne zieht sie sich zurueck und kommt nicht wieder.
  *  - "eigene Wecker bleiben": `istTagFreigegeben` und `TagFreigabeUseCase.gehoertZuTag` nehmen
  *    manuelle Wecker aus.
  *  - "kein Weck-Licht": Hue laeuft nur ueber den Weckzeit-Pfad im `AlarmReceiver` und den
@@ -270,7 +275,7 @@ internal const val DIENST_FAELLT_AUS_ERKLAERUNG: String =
     "Krank, frei oder getauscht? Für diesen Tag wird kein Wecker aus dem Dienstplan gestellt, " +
         "auch nicht nach späteren Änderungen im Dienstplan. Ohne Wecker geht auch kein Weck-Licht an. " +
         "„Nicht stören“ und Dimmen richten sich nicht mehr nach dem " +
-        "Dienst – der Tag zählt als freier Tag. Die stündliche Rufdienst-Abfrage entfällt. " +
+        "Dienst – der Tag zählt als freier Tag. Die stündliche Rufdienst-Abfrage und die Erinnerung am Vortag entfallen. " +
         "Deine eigenen Wecker bleiben, der Termin im Kalender auch."
 
 /** Die Kurzform auf der Karte eines freigegebenen Tages. */

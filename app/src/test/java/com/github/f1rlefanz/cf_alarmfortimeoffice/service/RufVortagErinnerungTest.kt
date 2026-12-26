@@ -245,6 +245,40 @@ class RufVortagErinnerungTest {
     }
 
     @Test
+    fun `am Ruftag heisst eine noch sichtbare Erinnerung Heute Rufdienst - still, einmal, ohne neuen Merker`() = ablauf {
+        // Gegenpruefung Etappe 5 (W1): der Titel wurde nur beim ersten Posten berechnet, eine am
+        // Vorabend gezeigte Meldung behauptete am Ruftag bis zum Beginn "Morgen Rufdienst".
+        lauf(di.atTime(18, 0, 30))
+        assertEquals(listOf("Morgen Rufdienst"), erinnerung.gezeigt.map { it.first })
+
+        lauf(di.atTime(23, 0, 30))
+        assertEquals(emptyList<Pair<String, Long>>(), erinnerung.aktualisiert)
+
+        lauf(mi.atTime(0, 0, 30))
+        assertEquals(listOf("Heute Rufdienst" to rufMittwoch.startTime - ms(mi.atTime(0, 0, 30))), erinnerung.aktualisiert)
+        assertEquals("Heute Rufdienst", erinnerung.sichtbarerTitel)
+
+        // Danach weder stuendlich neu noch ein zweites Zeigen; der Merker bleibt auf dem Beginn.
+        lauf(mi.atTime(1, 0, 30))
+        lauf(mi.atTime(6, 0, 30))
+        assertEquals(1, erinnerung.aktualisiert.size)
+        assertEquals(1, erinnerung.gezeigt.size)
+        assertEquals(rufMittwoch.startTime, merker())
+    }
+
+    @Test
+    fun `am Ruftag kommt eine weggewischte Erinnerung auch zum Umbenennen nicht wieder`() = ablauf {
+        lauf(di.atTime(18, 0, 30))
+        erinnerung.sichtbarerTitel = null // weggewischt
+
+        lauf(mi.atTime(0, 0, 30))
+        lauf(mi.atTime(6, 0, 30))
+        assertEquals(emptyList<Pair<String, Long>>(), erinnerung.aktualisiert)
+        assertEquals(1, erinnerung.gezeigt.size)
+        assertEquals(null, erinnerung.sichtbarerTitel)
+    }
+
+    @Test
     fun `mit Beginn des Rufdienstes zurueckgezogen und Merker geloescht`() = ablauf {
         lauf(di.atTime(18, 0, 30))
         assertEquals(rufMittwoch.startTime, merker())
@@ -435,11 +469,24 @@ class RufVortagErinnerungTest {
         override fun zeige(titel: String, text: String, timeoutMs: Long): Boolean {
             if (!zustellbar) return false
             gezeigt += titel to timeoutMs
+            sichtbarerTitel = titel
+            return true
+        }
+
+        /** Titel der Meldung in der Leiste, `null` = weggewischt/angetippt/zurueckgezogen. */
+        var sichtbarerTitel: String? = null
+        val aktualisiert = mutableListOf<Pair<String, Long>>()
+
+        override fun aktualisiereSichtbare(titel: String, text: String, timeoutMs: Long): Boolean {
+            if (sichtbarerTitel == null || sichtbarerTitel == titel) return false
+            aktualisiert += titel to timeoutMs
+            sichtbarerTitel = titel
             return true
         }
 
         override fun nimmZurueck() {
             zurueckgezogen++
+            sichtbarerTitel = null
         }
     }
 

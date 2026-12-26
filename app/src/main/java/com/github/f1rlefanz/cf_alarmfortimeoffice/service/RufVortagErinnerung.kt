@@ -1,5 +1,6 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.service
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -220,7 +221,15 @@ open class RufVortagErinnerung @Inject constructor(
             // Erinnerung bei jedem Lauf neu. Ein Fehler hier heisst "unveraendert" (catch unten).
             val gezeigtFuer = dataStore.data.first()[KEY_GEZEIGT]
             if (gezeigtFuer == beginn) {
-                Logger.i(LogTags.MAINTENANCE, "Rufdienst-Erinnerung uebersprungen: fuer den Beginn ${Date(beginn)} schon gezeigt")
+                // Am Ruftag selbst stimmt das am Vorabend gepostete "Morgen" nicht mehr. Nur eine
+                // NOCH SICHTBARE Meldung wird still umbenannt; weggewischt bleibt weggewischt, und
+                // der Merker bleibt, wie er ist (Gegenpruefung Etappe 5, W1).
+                val titel = titel(now, beginn, zone)
+                if (titel == TITEL_HEUTE && aktualisiereSichtbare(titel, TEXT, timeoutMs = beginn - now)) {
+                    Logger.i(LogTags.MAINTENANCE, "Rufdienst-Erinnerung am Ruftag umbenannt: $titel (Beginn ${Date(beginn)})")
+                } else {
+                    Logger.i(LogTags.MAINTENANCE, "Rufdienst-Erinnerung uebersprungen: fuer den Beginn ${Date(beginn)} schon gezeigt")
+                }
                 return
             }
             if (!timeOfficeStartbar()) {
@@ -301,6 +310,27 @@ open class RufVortagErinnerung @Inject constructor(
             true
         } catch (e: Exception) {
             Logger.w(LogTags.MAINTENANCE, "Rufdienst-Erinnerung konnte nicht gepostet werden: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * Benennt eine NOCH SICHTBARE Erinnerung still um (gleiche ID, kein zweiter Ton) - eine
+     * weggewischte oder angetippte bleibt weg. @return `true` nur, wenn sie neu abgesetzt wurde.
+     */
+    protected open fun aktualisiereSichtbare(titel: String, text: String, timeoutMs: Long): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return try {
+            val sichtbar = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID } ?: return false
+            val bisher = sichtbar.notification.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            if (bisher == titel) return false
+            val notification = baueMeldung(context, titel, text, timeoutMs, oeffnenPendingIntent(context))
+                .setOnlyAlertOnce(true)
+                .build()
+            manager.notify(NOTIFICATION_ID, notification)
+            true
+        } catch (e: Exception) {
+            Logger.w(LogTags.MAINTENANCE, "Rufdienst-Erinnerung konnte nicht umbenannt werden: ${e.message}")
             false
         }
     }

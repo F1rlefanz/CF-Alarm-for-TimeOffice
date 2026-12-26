@@ -4,6 +4,8 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -23,6 +25,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito
@@ -130,6 +134,81 @@ class RufVortagErinnerungTest {
             "TimeOffice kurz öffnen, damit ein nachgetragener Einsatz in den Kalender kommt.",
             RufVortagErinnerung.TEXT
         )
+    }
+
+    // ── Verdrahtung (#275): Tippen und Knopf "TimeOffice öffnen" ──────────────────────────────
+
+    @Test
+    fun `Tippen und Knopf zeigen auf die Trampolin-Activity - kein Broadcast, kein Service`() {
+        val context = mock<Context>()
+        val activityPi = mock<PendingIntent>()
+        val intentArgumente = mutableListOf<List<Any?>>()
+
+        Mockito.mockConstruction(Intent::class.java) { _, kontext -> intentArgumente += kontext.arguments() }.use {
+            Mockito.mockStatic(PendingIntent::class.java).use { statisch ->
+                statisch.`when`<PendingIntent> {
+                    PendingIntent.getActivity(anyOrNull(), anyInt(), anyOrNull(), anyInt())
+                }.thenReturn(activityPi)
+
+                val oeffnen = RufVortagErinnerung.oeffnenPendingIntent(context)
+                val meldung = RufVortagErinnerung.baueMeldung(context, "Morgen Rufdienst", "Text", 60_000L, oeffnen)
+
+                // Der PendingIntent kommt aus getActivity und zielt auf die Trampolin-Activity ...
+                assertSame(activityPi, oeffnen)
+                assertEquals(
+                    listOf<Any?>(context, com.github.f1rlefanz.cf_alarmfortimeoffice.TimeOfficeOeffnenActivity::class.java),
+                    intentArgumente.single()
+                )
+                statisch.verify({ PendingIntent.getBroadcast(anyOrNull(), anyInt(), anyOrNull(), anyInt()) }, never())
+                statisch.verify({ PendingIntent.getService(anyOrNull(), anyInt(), anyOrNull(), anyInt()) }, never())
+                statisch.verify({ PendingIntent.getForegroundService(anyOrNull(), anyInt(), anyOrNull(), anyInt()) }, never())
+
+                // ... und er ist der Aktions-Knopf UND das Tippen auf die Meldung.
+                val aktion = meldung.mActions.single()
+                assertEquals("TimeOffice öffnen", aktion.title)
+                assertEquals(RufVortagErinnerung.AKTION_OEFFNEN, aktion.title)
+                assertSame(oeffnen, aktion.actionIntent)
+                val tippen = NotificationCompat.Builder::class.java.getDeclaredField("mContentIntent")
+                    .apply { isAccessible = true }.get(meldung)
+                assertSame("Tippen muss denselben Weg nehmen wie der Knopf", oeffnen, tippen)
+            }
+        }
+    }
+
+    @Test
+    fun `zeige baut die Meldung ueber dieselben Funktionen - nicht ueber einen eigenen Intent`() {
+        val quelle = listOf(
+            "src/main/java/com/github/f1rlefanz/cf_alarmfortimeoffice/service/RufVortagErinnerung.kt",
+            "app/src/main/java/com/github/f1rlefanz/cf_alarmfortimeoffice/service/RufVortagErinnerung.kt"
+        ).map { java.io.File(it) }.first { it.isFile }.readText()
+        val zeige = quelle.substringAfter("protected open fun zeige(", "").substringBefore("protected open fun nimmZurueck")
+        val code = zeige.lines().map { it.trim() }.filterNot { it.startsWith("//") || it.startsWith("*") }.joinToString("\n")
+
+        assertTrue("zeige() nicht gefunden", code.isNotEmpty())
+        assertTrue(code.contains("baueMeldung(context, titel, text, timeoutMs, oeffnenPendingIntent(context))"))
+        assertTrue(
+            "Tippen und Knopf duerfen nicht mehr in die App fuehren, ohne ueber das Trampolin zu gehen",
+            !code.contains("MainActivity") && !code.contains("getBroadcast") && !code.contains("getService")
+        )
+    }
+
+    @Test
+    fun `nimmWeg nimmt NUR die Meldung 2205 weg - der Merker bleibt, und es wirft nie`() = ablauf {
+        lauf(di.atTime(18, 0, 30))
+        assertEquals(rufMittwoch.startTime, merker())
+
+        val manager = mock<NotificationManager>()
+        val context = mock<Context>()
+        whenever(context.getSystemService(NotificationManager::class.java)).thenReturn(manager)
+        RufVortagErinnerung.nimmWeg(context)
+
+        verify(manager).cancel(2205)
+        assertEquals("Der Merker bleibt: geoeffnet heisst erledigt", rufMittwoch.startTime, merker())
+        // Kein Manager / kaputter Manager: kein Wurf.
+        RufVortagErinnerung.nimmWeg(mock())
+        val kaputt = mock<Context>()
+        whenever(kaputt.getSystemService(NotificationManager::class.java)).thenThrow(RuntimeException("boom"))
+        RufVortagErinnerung.nimmWeg(kaputt)
     }
 
     // ── Der ganze Ablauf ueber reschedule() ───────────────────────────────────────────────────

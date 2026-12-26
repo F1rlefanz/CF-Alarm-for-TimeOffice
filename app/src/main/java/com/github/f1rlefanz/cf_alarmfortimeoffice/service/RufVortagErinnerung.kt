@@ -4,13 +4,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
-import com.github.f1rlefanz.cf_alarmfortimeoffice.MainActivity
 import com.github.f1rlefanz.cf_alarmfortimeoffice.R
+import com.github.f1rlefanz.cf_alarmfortimeoffice.TimeOfficeOeffnenActivity
 import com.github.f1rlefanz.cf_alarmfortimeoffice.di.qualifiers.MainDataStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -56,9 +57,12 @@ import javax.inject.Singleton
  * Prozess (Persistenz-Skill). Die Benachrichtigung zurueckzuziehen ist jederzeit erlaubt.
  *
  * „Von Hand geoeffnet“ wird NICHT erkannt (Betreuer-Entscheidung in #159): dafuer gaebe es kein
- * Signal ohne die Sonderberechtigung Nutzungszugriff. Die Erinnerung verschwindet beim Tippen,
- * beim Wegwischen und spaetestens mit Beginn, Freigabe oder Pause - [zeige] setzt zusaetzlich
- * `setTimeoutAfter(Beginn - jetzt)` als Netz, falls kein Lauf mehr kommt.
+ * Signal ohne die Sonderberechtigung Nutzungszugriff. Die Erinnerung verschwindet, wenn TimeOffice
+ * ueber SIE geoeffnet wird (Tippen oder Knopf [AKTION_OEFFNEN], beide ueber
+ * [TimeOfficeOeffnenActivity], #275) oder ueber den Knopf im Status-Tab, beim Wegwischen und
+ * spaetestens mit Beginn, Freigabe oder Pause - [zeige] setzt zusaetzlich
+ * `setTimeoutAfter(Beginn - jetzt)` als Netz, falls kein Lauf mehr kommt. Der Merker bleibt dabei
+ * gesetzt ([nimmWeg]): geoeffnet heisst erledigt, die Erinnerung kommt nicht wieder.
  *
  * Konstruktor nimmt nur Context und DataStore und liest nichts (die Klasse haengt ueber
  * [RufbereitschaftAbfrage] am Application-Graphen, der auch im Direct-Boot-Prozess gebaut wird).
@@ -87,6 +91,74 @@ open class RufVortagErinnerung @Inject constructor(
         const val TITEL_MORGEN = "Morgen Rufdienst"
         const val TITEL_HEUTE = "Heute Rufdienst"
         const val TEXT = "TimeOffice kurz öffnen, damit ein nachgetragener Einsatz in den Kalender kommt."
+
+        /**
+         * Beschriftung des Aktions-Knopfs - dieselbe wie der Knopf im Status-Tab
+         * (`TIMEOFFICE_OEFFNEN` zeigt auf diese Konstante: ein Vorgang, ein Name). Liegt hier, weil
+         * `service/` nichts aus `ui/` importieren darf.
+         */
+        const val AKTION_OEFFNEN = "TimeOffice öffnen"
+
+        /**
+         * Nimmt die Erinnerung weg - und NUR die Meldung: der Merker [KEY_GEZEIGT] bleibt gesetzt,
+         * sonst zeigte der naechste Stundenlauf sie wieder (SPEC E13: sie verschwindet, sobald
+         * TimeOffice geoeffnet wurde). Fuer [zieheZurueck] (Merker mit weg) ist das der falsche Weg.
+         *
+         * Die EINE Stelle dafuer: die Trampolin-Activity, der Knopf im Status-Tab (ueber
+         * [TimeOfficeNachfassAbgleich.oeffneUndPlane]) und [nimmZurueck]. `setAutoCancel` wirkt nur
+         * beim Tippen auf die Meldung, nicht auf den Aktions-Knopf - dort muss jemand wegnehmen.
+         * Wirft nie.
+         */
+        fun nimmWeg(context: Context) {
+            try {
+                context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+            } catch (e: Exception) {
+                Logger.w(LogTags.MAINTENANCE, "Rufdienst-Erinnerung konnte nicht weggenommen werden", e)
+            }
+        }
+
+        /**
+         * Tippen auf die Meldung UND der Knopf [AKTION_OEFFNEN] fuehren auf DIESELBE Activity: die
+         * Trampolin-Activity oeffnet TimeOffice, stellt die Nachfass-Abgleiche und nimmt die
+         * Meldung weg. Eine Activity, kein Broadcast und kein Service: ab Android 12 darf ein
+         * Receiver/Service, den eine Benachrichtigung startet, keine Activity mehr starten.
+         *
+         * `FLAG_ACTIVITY_NEW_TASK`: die Activity hat eine eigene leere `taskAffinity`. Bewusst
+         * OHNE Verkettung (`Intent(...).addFlags(...)`): ein Unit-Test mit `mockConstruction` sieht
+         * sonst die `null` der Stub-Methode.
+         */
+        internal fun oeffnenPendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, TimeOfficeOeffnenActivity::class.java)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        /**
+         * Der Bau der Meldung ohne das Absetzen - so sieht ein Test, WORAUF Tippen und Knopf
+         * zeigen. [oeffnen] ist beides: `contentIntent` und die Aktion.
+         */
+        internal fun baueMeldung(
+            context: Context,
+            titel: String,
+            text: String,
+            timeoutMs: Long,
+            oeffnen: PendingIntent
+        ): NotificationCompat.Builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setContentTitle(titel)
+            .setContentText(text)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setTimeoutAfter(timeoutMs)
+            .setAutoCancel(true)
+            .setContentIntent(oeffnen)
+            .addAction(0, AKTION_OEFFNEN, oeffnen)
 
         /** Laufzeitzustand DIESES Geraets - in `ConfigBackupFilter` ausgeschlossen. */
         const val KEY_GEZEIGT_NAME = "ruf_vortag_erinnerung_gezeigt"
@@ -219,24 +291,9 @@ open class RufVortagErinnerung @Inject constructor(
             return false
         }
 
-        // Der Tipp oeffnet CF-Alarm; dort steht im Status-Tab der Knopf "TimeOffice öffnen".
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID,
-            MainActivity.einstiegIntent(context),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(titel)
-            .setContentText(text)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setTimeoutAfter(timeoutMs)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
+        // Tippen und Knopf "TimeOffice öffnen": beide ueber die Trampolin-Activity (siehe
+        // oeffnenPendingIntent). Ist TimeOffice dann nicht startbar, oeffnet sie CF-Alarm.
+        val notification = baueMeldung(context, titel, text, timeoutMs, oeffnenPendingIntent(context)).build()
 
         // notify() kann werfen (Kontingent, defekter Zustand) - das darf die Kette nie erreichen.
         return try {
@@ -248,7 +305,5 @@ open class RufVortagErinnerung @Inject constructor(
         }
     }
 
-    protected open fun nimmZurueck() {
-        context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
-    }
+    protected open fun nimmZurueck() = nimmWeg(context)
 }

@@ -59,14 +59,14 @@ Es gilt der globale Default aus `~/.claude/CLAUDE.md`. Projekt-spezifisch:
 - **Offene Punkte liegen an zwei Orten; das Kriterium ist, ob es öffentlich stehen darf.** Das Repo
   ist öffentlich und bleibt es (GitHub Pages liefert aus `main` `/docs` die Datenschutz-URL für die
   OAuth-Verifizierung). Deshalb: **belegte, harmlose Aufräumarbeit als GitHub Issue** (so seit
-  24.08.2026), **unbelegte Fehlerhypothesen über eine Wecker-App im Play Store
+  24.08.2026), **unbelegte Fehlerhypothesen
   ins Memory `project_offene_punkte`** — die gehören nicht in ein öffentliches Issue. Die frühere
   Pauschalregel „keine Issues" war zu grob. In eine Datei im Repo gehören sie weiterhin nicht.
   **Vor dem Anlegen BEIDE Orte prüfen** (`gh issue list`): der Sessionstart-Hook zeigt nur die
   Memory-Überschriften und kennt die Issues nicht — wer nur ihm glaubt, legt Dubletten an.
 - **Ein Push auf `main`, der den `versionCode` erhöht, LIEFERT AUS.**
   `.github/workflows/veroeffentlichen.yml` lädt ihn ohne weiteres Zutun in den **internen**
-  Play-Track, zu echten Testern. **Der Bump ist damit die Veröffentlichungsentscheidung**, nicht
+  Play-Track und damit auf das Handy, das den Eigentümer weckt. **Der Bump ist damit die Veröffentlichungsentscheidung**, nicht
   bloß eine Nummer: ein grüner Build ist in diesem Projekt nachweislich keine auslieferbare
   Version (05.08.2026, Crash-on-Launch nach grünen Tests). Der Produktions-Track bleibt Handarbeit.
 - **Reine Wartung bumpt sich selbst** (`sammel-release.yml`, täglich 09:00 UTC): liegen in `main`
@@ -74,7 +74,7 @@ Es gilt der globale Default aus `~/.claude/CLAUDE.md`. Projekt-spezifisch:
   App auf einem Emulator, bumpt den Patch, schreibt den Changelog und liefert aus. **Ein einziger
   inhaltlicher Commit hält das an** — der gehört in einen Changelog-Eintrag in Nutzersprache und
   vor dem Ausliefern angesehen. Die Grenze zieht `tools/release/sammel_release.py`; wer sie
-  aufweicht, veröffentlicht ungeprüfte Inhalte an echte Tester. Ablauf im Skill
+  aufweicht, liefert Ungeprüftes auf den Wecker des Eigentümers aus. Ablauf im Skill
   `cfalarm-release-und-changelog`.
 - **Vor `git merge`/`git push` läuft die Schleuse** (`tools/schleuse/pruefe_schleuse.py`,
   `PreToolUse`-Hook) und prüft mechanisch: Geheimnisse, Skills, Doku-Budget, Changelog-Seite,
@@ -158,6 +158,11 @@ Hilt-Module, Auth, Alarm, Schichterkennung, Hue, Navigation und Shared State im 
 
 ## Grundregeln
 
+- **Einziger Nutzer ist der Eigentümer** (seine Angabe, 28.12.2026); der interne Play-Track bleibt der
+  Lieferweg. Deshalb **nichts Neues für hypothetische Fremde bauen** (fremde Hersteller, alte
+  Android-Versionen, Werbung). **Kein Freibrief beim Wecker**: alle Regeln unten gelten weiter.
+  Bestehendes fällt nur nach Freigabe, nicht nebenbei. Was am Store hängt: Skill
+  `cfalarm-release-und-changelog`.
 - **Kerntests sind beim Aufräumen tabu.** Die Liste steht in `tools/kerntests/kerntests.txt`,
   markiert mit `@Category(Kerntest::class)`; nicht löschen, zusammenlegen oder still anpassen.
   Hergang und Ausnahme (bewusste Verhaltensänderung): Skill `cfalarm-altlasten-abtragen`.

@@ -36,7 +36,7 @@ _Eine kursive Zusammenfassung in einem Satz._
 Der Klammerzusatz wird zu `<small>(…)</small>`. Beim Release **das `🆕` und den Zusatz
 „(Aktuell – interne Alpha)" der bisher obersten Version wegnehmen** und der neuen geben.
 Rubriken-Emoji wie gehabt: `🐛 Behoben`, `✨ Neu`, `🎨 Feinschliff`, `🔧 Unter der Haube`,
-`🔒 Sicherheit`, `🧰 Für Tester`.
+`🔒 Sicherheit`. (`🧰 Für Tester` steht nur noch in alten Einträgen.)
 
 **Sprache: Endnutzer, nicht Entwickler.** Was hätte der Nutzer gemerkt, was ist jetzt anders — keine
 Klassennamen, keine Commit-Prosa. Die 55 bestehenden Einträge sind die Vorlage.
@@ -65,6 +65,23 @@ haben in diesem Projekt schon einen Crash beim Start durchgelassen (05.08.2026).
 ist die Stelle, an der so etwas auffällt, bevor es jemanden weckt. Die Begründung steht ausführlich
 im Kopf von `veroeffentlichen.yml`.
 
+## Warum der interne Play-Track bleibt, obwohl es nur einen Nutzer gibt
+
+Am 28.12.2026 geprüft: Einziger Nutzer ist der Eigentümer. Empfehlung war, höchstens aus der
+Öffentlichkeit zu gehen und den internen Track zu behalten. Ein Umstieg auf direkt installierte
+APKs kostet:
+
+- **Die Lieferkette:** `veroeffentlichen.yml` und `sammel-release.yml` enden im Play-Upload.
+- **Eine Neuinstallation:** Play-Signatur- und Upload-Schlüssel sind verschieden (beide stehen in
+  `docs/.well-known/assetlinks.json`). Eine selbst signierte APK lässt sich nicht über die
+  Play-Fassung installieren; bis zur Neueinrichtung gibt es keine Wecker.
+- **Den Dimmer:** Ab Android 13 sperrt Android Bedienungshilfen direkt installierter Apps, bis man
+  „Eingeschränkte Einstellungen zulassen“ wählt.
+
+**Unabhängig vom Store:** Das OAuth-Projekt in der Google Cloud Console nicht auf „Testing“
+zurückstellen — dort laufen Refresh-Tokens nach 7 Tagen ab, und der Kalender-Abgleich bliebe stehen.
+Datenschutzseite und Startseite unter `docs/` bleiben wegen der OAuth-Verifizierung online.
+
 ## Sammel-Release: Wartung liefert sich selbst aus
 
 `sammel-release.yml` läuft täglich um 09:00 UTC. Es schließt die Lücke, dass Dependabot **nie**
@@ -76,7 +93,7 @@ Der Ablauf, in dieser Reihenfolge: **prüfen → Rauchtest → bumpen und pushen
 **Zwei Fragen, in dieser Reihenfolge.** Erst: *ändert der Commit überhaupt die App?* Wer nur an
 `.github/`, `tools/`, `docs/`, `.claude/`, den Testquellen (`app/src/test/`, `app/src/androidTest/`,
 seit 15.10.2026) oder einer `*.md` arbeitet, liefert eine bit-gleiche APK
-aus — eine Aktualisierung, hinter der für den Tester nichts steht. Solche Commits zählen nicht.
+aus — eine Aktualisierung, hinter der nichts steht. Solche Commits zählen nicht.
 `gradle/libs.versions.toml`, `gradle.properties` und `settings.gradle.kts` zählen dagegen **sehr
 wohl**: sie sehen nach Bauwerk aus, bestimmen aber, was in der APK landet — dort arbeitet
 Dependabot.
@@ -88,8 +105,8 @@ Aufräum-PR selbst gebaut, getestet und widerlegt hat — mit den Aufräumrunden
 eingestellt. Ein einziger inhaltlicher Commit hält die Automatik an — der gehört in
 einen Changelog-Eintrag, den ein Mensch in Nutzersprache schreibt, und er gehört vor dem Ausliefern
 angesehen. Die Entscheidung trifft `tools/release/sammel_release.py`, sie ist mit Tests belegt
-und läuft in `ci.yml` bei jedem Push mit. **Wer diese Liste erweitert, veröffentlicht ungeprüfte
-Inhalte an echte Tester** — insbesondere darf `chore(release)` nie hinein, das wäre eine Schleife.
+und läuft in `ci.yml` bei jedem Push mit. **Wer diese Liste erweitert, liefert Ungeprüftes
+auf den Wecker des Eigentümers aus** — insbesondere darf `chore(release)` nie hinein, das wäre eine Schleife.
 
 **Der Rauchtest ist der einzige Schritt im ganzen Repo, der die App AUSFÜHRT.** `ci.yml` baut,
 testet und lintet — startet sie aber nie, und genau dieser blinde Fleck hat am 05.08.2026

@@ -189,7 +189,7 @@ dieselben Labels verhindern Doppelarbeit.
 
 ## 7. Etappen-Abschluss (vollautonome Auslieferung)
 
-Ein Bump auf `main` liefert an die Tester aus. Weil die Auslieferung ohne Abnahme am Fairphone
+Ein Bump auf `main` liefert auf das Handy des Eigentümers aus. Weil die Auslieferung ohne Abnahme am Fairphone
 läuft, sind die Wachen hier strenger als bisher. Der Betreuer-Lauf macht der Reihe nach:
 
 1. `git fetch`, `origin/main` in den Integrations-Branch mergen (parallele Sitzungen!).

@@ -250,7 +250,11 @@ das baut man dieselbe Falle in neuer Form nach.
 - **Eigener Request-Code `REQ_DND_TICK = 7712`**, getrennt von Dimmer-Tick (7710) und Wartung (0).
 - **`DndScheduleUseCase.CONDITION_ID` ist `by lazy`** (sonst scheitert die Companion-Init im Test-JVM).
 - **„Koppeln mit Schlafenszeit" ist final verworfen** (AOSP-verifiziert): fremde Zen-Regeln sind
-  nicht lesbar, `MODIFY_DAY_NIGHT_MODE` ist `signature|privileged` und `@hide`. Nicht erneut aufrollen.
+  nicht lesbar. Nicht erneut aufrollen.
+- **Das systemweite dunkle Design ist NICHT unerreichbar, nur `UiModeManager.setNightMode()` ist es**
+  (`MODIFY_DAY_NIGHT_MODE`: `signature|privileged`, `@hide`). Ab API 35 schaltet es eine EIGENE
+  `AutomaticZenRule` mit `ZenDeviceEffects.setShouldUseNightMode(true)`. Noch nicht gebaut und nicht
+  mit einer App-Regel am Gerät gemessen: #278, Hergang in `reference/dnd.md`.
 - **DND protokolliert seinen ZUSTAND, nicht nur den naechsten Wechsel** — eine Zeile pro Wechsel
   auf WARN (`DndDiagnostik.zustandszeile`, aufgerufen NACH dem erfolgreichen
   `setAutomaticZenRuleState`), mit Uhrzeit-Fenster und Quelle beim AN und einem von vier

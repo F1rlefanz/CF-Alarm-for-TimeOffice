@@ -345,6 +345,7 @@ fun MainContentScreen(
                         tagFreigabeState = tagFreigabeState,
                         wirkungen = wirkungen,
                         vorausschauTage = calendarState.vorausschauTage,
+                        kalenderEintraege = calendarState.events,
                         snoozeMinutes = snoozeMinutes,
                         wecktonAnstieg = wecktonAnstieg,
                         probeZustand = probeZustand,

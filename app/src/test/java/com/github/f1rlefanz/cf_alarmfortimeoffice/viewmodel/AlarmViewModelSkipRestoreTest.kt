@@ -65,6 +65,20 @@ class AlarmViewModelSkipRestoreTest {
         Dispatchers.resetMain()
     }
 
+    /**
+     * #287 (Festlegung des Betreuers): die Meldungen nennen den Weg ueber den Bereich "Wecker" und
+     * dessen Karte "Manueller Wecker" - der feste Ort des manuellen Weckers im neuen Modell
+     * (SPEC E10). Der Knopf "Manueller Alarm" der Uebersicht steht in der SPEC (3.5) nicht mehr;
+     * er bleibt bis Etappe 7, die Meldung soll aber nicht auf einen Knopf zeigen, der geht.
+     */
+    private fun assertNeuAnlegenWeg(hinweis: String?) {
+        assertTrue(
+            "Der Hinweis nennt den Weg ueber den Bereich Wecker: $hinweis",
+            hinweis!!.contains("im Bereich „Wecker“ über „Manueller Wecker“ neu anlegen")
+        )
+        assertFalse("Kein Hinweis auf die Uebersicht: $hinweis", hinweis.contains("Übersicht"))
+    }
+
     private fun manualAlarm(id: Int, triggerTime: Long) = AlarmInfo(
         id = id,
         shiftId = "manual_frueh_20260820",
@@ -263,6 +277,7 @@ class AlarmViewModelSkipRestoreTest {
 
         verify(alarmUseCase, never()).saveAlarm(any())
         assertNotNull(viewModel.skipState.value.restoreNotice)
+        assertNeuAnlegenWeg(viewModel.skipState.value.restoreNotice)
     }
 
     @Test
@@ -283,6 +298,7 @@ class AlarmViewModelSkipRestoreTest {
 
         verify(alarmUseCase, never()).scheduleSystemAlarm(any())
         assertNotNull(viewModel.skipState.value.restoreNotice)
+        assertNeuAnlegenWeg(viewModel.skipState.value.restoreNotice)
     }
 
     @Test
@@ -338,6 +354,7 @@ class AlarmViewModelSkipRestoreTest {
         ordered.verify(alarmUseCase).cancelSystemAlarm(11)
         ordered.verify(alarmUseCase).deleteAlarm(11)
         assertNotNull(viewModel.skipState.value.restoreNotice)
+        assertNeuAnlegenWeg(viewModel.skipState.value.restoreNotice)
     }
 
     @Test

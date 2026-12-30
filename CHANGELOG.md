@@ -27,7 +27,20 @@ Schreibkonventionen (der Generator verlässt sich darauf):
 - `### 🐛 Behoben` — Rubrik, mit Emoji wie bisher.
 - `- **Kurzfassung:** Erklärung` — ein Eintrag.
 
-## 🆕 Version 1.60.0 (Aktuell – interne Alpha)
+## 🆕 Version 1.61.0 (Aktuell – interne Alpha)
+
+**Stand:** Dezember 2026
+
+_Vor einer Rufbereitschaft sieht CF-Alarm schon ab 18 Uhr am Vorabend stündlich in den Kalender und erinnert dich, TimeOffice kurz zu öffnen._
+
+### ✨ Neu
+
+- **Rufbereitschaft ab dem Vorabend:** Die App prüft deinen Kalender jetzt schon ab 18 Uhr am Vortag stündlich auf Änderungen, nicht erst ab Beginn der Rufbereitschaft. Ein Einsatz, der am Abend vorher eingetragen wird, bekommt so rechtzeitig seinen Wecker. Die nächste Prüfung steht wie bisher im System-Status unter „Hintergrunddienst“. Ist der Ruftag freigegeben („Dienst fällt aus“) oder die App pausiert, entfällt auch die Prüfung am Vorabend.
+- **Erinnerung „Morgen Rufdienst“:** Am Abend vor einem Rufdienst erinnert CF-Alarm um 18 Uhr daran, TimeOffice kurz zu öffnen, damit ein kurzfristig eingetragener Einsatz rechtzeitig in den Kalender kommt. Der Knopf „TimeOffice öffnen“ in der Erinnerung öffnet TimeOffice und nimmt sie weg; danach gleicht CF-Alarm nach 3 und nach 10 Minuten den Kalender ab. Auch der Knopf „TimeOffice öffnen“ im System-Status nimmt sie weg.
+- **Die Erinnerung meldet sich nur einmal:** Wischst du sie weg, kommt sie nicht wieder – das ist auch der Weg, wenn du TimeOffice selbst geöffnet hast. Sie verschwindet von selbst, wenn der Rufdienst beginnt, der Tag als „Dienst fällt aus“ markiert wird oder die App pausiert ist. Steht sie nach Mitternacht noch da, heißt sie „Heute Rufdienst“. Ohne TimeOffice auf dem Gerät gibt es keine Erinnerung, die Prüfung läuft trotzdem.
+- **Rufbereitschaft auf einen Blick:** Die Leiste „So läuft ein Tag“ eines Rufbereitschafts-Typs zeigt die Prüfung ab 18 Uhr am Vortag und die Erinnerung, und die Texte zur Rufbereitschaft (Typ-Seite, Liste der Schichttypen, Bereich „Wecker“, System-Status) sagen genau das.
+
+## Version 1.60.0
 
 **Stand:** Dezember 2026
 

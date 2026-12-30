@@ -65,6 +65,20 @@ class AlarmViewModelSkipRestoreTest {
         Dispatchers.resetMain()
     }
 
+    /**
+     * #287: der Weg, einen verlorenen manuellen Wecker neu anzulegen, fuehrt ueber den Bereich
+     * "Wecker" und dessen Karte "Manueller Wecker" - die Uebersicht hat seit Etappe 6 keinen
+     * Knopf "Manueller Alarm" mehr. Ein Hinweis auf einen Knopf, den es nicht gibt, ist "angezeigt,
+     * gibt es nicht".
+     */
+    private fun assertNeuAnlegenWeg(hinweis: String?) {
+        assertTrue(
+            "Der Hinweis nennt den Weg ueber den Bereich Wecker: $hinweis",
+            hinweis!!.contains("im Bereich „Wecker“ über „Manueller Wecker“ neu anlegen")
+        )
+        assertFalse("Kein Hinweis auf die Uebersicht: $hinweis", hinweis.contains("Übersicht"))
+    }
+
     private fun manualAlarm(id: Int, triggerTime: Long) = AlarmInfo(
         id = id,
         shiftId = "manual_frueh_20260820",
@@ -263,6 +277,7 @@ class AlarmViewModelSkipRestoreTest {
 
         verify(alarmUseCase, never()).saveAlarm(any())
         assertNotNull(viewModel.skipState.value.restoreNotice)
+        assertNeuAnlegenWeg(viewModel.skipState.value.restoreNotice)
     }
 
     @Test
@@ -283,6 +298,7 @@ class AlarmViewModelSkipRestoreTest {
 
         verify(alarmUseCase, never()).scheduleSystemAlarm(any())
         assertNotNull(viewModel.skipState.value.restoreNotice)
+        assertNeuAnlegenWeg(viewModel.skipState.value.restoreNotice)
     }
 
     @Test
@@ -338,6 +354,7 @@ class AlarmViewModelSkipRestoreTest {
         ordered.verify(alarmUseCase).cancelSystemAlarm(11)
         ordered.verify(alarmUseCase).deleteAlarm(11)
         assertNotNull(viewModel.skipState.value.restoreNotice)
+        assertNeuAnlegenWeg(viewModel.skipState.value.restoreNotice)
     }
 
     @Test

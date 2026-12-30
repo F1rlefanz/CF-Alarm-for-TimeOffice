@@ -14,10 +14,10 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.TagFreigabeUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragWahl
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.istWaehlbareSchicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.state.AppErrorState
-import com.github.f1rlefanz.cf_alarmfortimeoffice.model.waehlbareSchichttypen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.SkipRolledBackException
@@ -149,6 +149,25 @@ data class ManualAlarmUiState(
     val isDeleting: Boolean = false,
     val error: AppErrorState? = null
 )
+
+/**
+ * Die Typen, die das Blatt „Manueller Alarm“ im Aufklappmenü anbietet (Umbau Etappe 6, #287,
+ * SPEC E12): jeder, dessen Wecker an ist - gleich welcher Kategorie (E2: sie sortiert nur) -,
+ * sortiert wie die Typ-Liste (Kategorie in der Reihenfolge der SPEC, dann Name).
+ *
+ * Das Pruefwort ist [OhneEintragWahl.weckt] (`weckerAn && istWaehlbareSchicht`), dieselbe Frage wie
+ * bei den Tagen ohne Kalendereintrag: ein Typ, der dort keinen Wecker stellt, steht auch hier nicht
+ * zur Wahl. Damit fallen aus, ohne dass es hier steht: ausgeschaltete Typen, Krank (keine
+ * Weckzeit, #142) und Ignorieren (uebergangen, #167). Die gespeicherte Reihenfolge der Typen bleibt
+ * unberuehrt - sortiert wird nur diese Liste (die Erkennung nimmt den ersten Treffer).
+ */
+internal fun manuellAngebotene(definitions: List<ShiftDefinition>): List<ShiftDefinition> =
+    definitions
+        .filter { OhneEintragWahl.weckt(it) }
+        .sortedWith(
+            compareBy<ShiftDefinition> { it.kategorie.ordinal }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        )
 
 /**
  * AlarmViewModel - Anzeige und Verwaltung der Alarme, inklusive manueller Wecker.
@@ -1063,7 +1082,7 @@ class AlarmViewModel @Inject constructor(
                             _skipState.value = _skipState.value.copy(
                                 restoreNotice = "„Nicht wecken“ ist zurückgenommen, aber der gesicherte " +
                                     "Stand war beschädigt. Falls es ein manuell gestellter Wecker war, " +
-                                    "bitte in der Übersicht über „Manueller Alarm“ neu anlegen."
+                                    "bitte im Bereich „Wecker“ über „Manueller Wecker“ neu anlegen."
                             )
                         } else {
                             restoreSkippedManualAlarm(manualAlarm)
@@ -1238,7 +1257,7 @@ class AlarmViewModel @Inject constructor(
             )
             _skipState.value = _skipState.value.copy(
                 restoreNotice = "Der manuelle Wecker für ${alarm.formattedTime} konnte nicht " +
-                    "wiederhergestellt werden. Bitte in der Übersicht über „Manueller Alarm“ neu anlegen."
+                    "wiederhergestellt werden. Bitte im Bereich „Wecker“ über „Manueller Wecker“ neu anlegen."
             )
             return
         }
@@ -1262,8 +1281,8 @@ class AlarmViewModel @Inject constructor(
             _skipState.value = _skipState.value.copy(
                 restoreNotice = "Der manuelle Wecker für ${alarm.formattedTime} ließ sich nicht " +
                     "mehr stellen und wurde deshalb NICHT wieder in die Liste aufgenommen – so " +
-                    "kündigt keine Anzeige einen Wecker an, der stumm bliebe. Bitte in der " +
-                    "Übersicht über „Manueller Alarm“ neu anlegen."
+                    "kündigt keine Anzeige einen Wecker an, der stumm bliebe. Bitte im " +
+                    "Bereich „Wecker“ über „Manueller Wecker“ neu anlegen."
             )
             return
         }
@@ -1330,9 +1349,7 @@ class AlarmViewModel @Inject constructor(
             try {
                 shiftUseCase.shiftConfig
                     .collect { shiftConfig ->
-                        // #142/#171: ein Krankmeldungs- oder Ignorieren-Typ ist keine Schicht, fuer
-                        // die man geweckt werden kann - ohne echte Weckzeit bzw. uebergangen.
-                        uebernehmeSchichtdefinitionen(shiftConfig.definitions.waehlbareSchichttypen())
+                        uebernehmeSchichtdefinitionen(manuellAngebotene(shiftConfig.definitions))
                     }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1356,7 +1373,9 @@ class AlarmViewModel @Inject constructor(
      * ANDEREN Schicht gestanden. Deshalb:
      *
      * - Auswahl weiterhin vorhanden -> dasselbe `id`, aber das FRISCHE Objekt (neue Weckzeit).
-     * - Noch keine Auswahl getroffen -> erste verfuegbare Schicht als Vorbelegung.
+     * - Noch keine Auswahl getroffen -> KEINE. Das Blatt (B4m) zeigt vor der Wahl "Schicht waehlen"
+     *   und sperrt "Alarm erstellen"; bis #287 stand hier die erste verfuegbare Schicht als
+     *   Vorbelegung, und die Karte nannte eine Weckzeit, die der Nutzer nie angetippt hatte.
      * - Auswahl weggefallen (geloescht oder ausgeschaltet) -> KEINE stille Ersatzwahl, sondern
      *   Auswahl leeren und es sagen. Ein lautlos ausgetauschter Schichttyp waere eine Weckzeit,
      *   die der Nutzer nie gewaehlt hat; ohne Auswahl ist der Anlegen-Knopf ohnehin gesperrt.
@@ -1369,7 +1388,7 @@ class AlarmViewModel @Inject constructor(
 
         _manualAlarmState.value = bisher.copy(
             availableShifts = verfuegbar,
-            selectedShift = nachgezogen ?: if (bisherigeAuswahl == null) verfuegbar.firstOrNull() else null,
+            selectedShift = nachgezogen,
             error = if (weggefallen != null) {
                 AppErrorState.validationError(
                     "Der gewählte Schichttyp „${weggefallen.name}“ steht nicht mehr zur " +

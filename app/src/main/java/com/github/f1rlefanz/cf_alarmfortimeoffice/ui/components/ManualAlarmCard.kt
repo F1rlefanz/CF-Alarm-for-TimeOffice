@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,15 +12,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessAlarm
 import androidx.compose.material.icons.filled.AlarmAdd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,17 +36,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.state.AppErrorState
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.SCHICHTTYPEN_ORT
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.InhaltUndBedienung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.business.DateTimeFormats
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.ManualAlarmUiState
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 /**
- * Karte zum manuellen Anlegen eines Weckers, etwa nach einem Schichttausch.
+ * Das Blatt „Manueller Alarm“ (Umbau Etappe 6, #287, BILDSCHIRME B4m): Datum, EIN Aufklappmenü
+ * „Schicht wählen ▾“ mit den Typen, deren Wecker an ist ([manuellAngebotene]), das Banner
+ * „Weckzeit: HH:mm“ samt einem Satz, was der Wecker vom Typ übernimmt, und „Alarm erstellen“.
+ * Das Blatt öffnet `MainContentScreen` als `ModalBottomSheet`; solange ein manueller Wecker
+ * besteht, zeigt es stattdessen ihn mit „Löschen“.
  */
 @Composable
 fun ManualAlarmCard(
@@ -56,8 +68,7 @@ fun ManualAlarmCard(
     onNavigateToSettings: () -> Unit
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
-    var showShiftSelector by remember { mutableStateOf(false) }
-    
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -173,35 +184,13 @@ fun ManualAlarmCard(
                     }
                 }
                 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Schicht:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    
-                    OutlinedButton(
-                        onClick = { showShiftSelector = true }
-                    ) {
-                        Icon(
-                            Icons.Default.Schedule,
-                            modifier = Modifier.size(16.dp),
-                            // dekorativ: der Knopftext daneben nennt die Schicht bzw.
-                            // "Schicht wählen"
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            manualAlarmState.selectedShift?.name ?: "Schicht wählen"
-                        )
-                    }
-                }
-                
-                manualAlarmState.calculatedAlarmTime?.let { alarmTime ->
+                SchichtMenue(
+                    angebotene = manualAlarmState.availableShifts,
+                    gewaehlt = manualAlarmState.selectedShift,
+                    onSelectShift = onSelectShift
+                )
+
+                manualAlarmState.selectedShift?.let { typ ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
@@ -223,15 +212,24 @@ fun ManualAlarmCard(
                                 contentDescription = null
                             )
                             Text(
-                                text = "Weckzeit: $alarmTime",
+                                text = ManuellerWeckerTexte.weckzeit(typ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
                     }
+                    Text(
+                        text = ManuellerWeckerTexte.uebernahme(typ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                
+
+                if (manualAlarmState.availableShifts.isEmpty()) {
+                    KeinTypHinweis(onNavigateToSettings = onNavigateToSettings)
+                }
+
                 manualAlarmState.error?.let { error ->
                     ManualAlarmFehlerHinweis(error = error, onClearError = onClearError)
                 }
@@ -276,18 +274,116 @@ fun ManualAlarmCard(
             onDismiss = { showDatePicker = false }
         )
     }
-    
-    if (showShiftSelector) {
-        ShiftSelectorDialog(
-            availableShifts = manualAlarmState.availableShifts,
-            selectedShift = manualAlarmState.selectedShift,
-            onShiftSelected = { 
-                onSelectShift(it)
-                showShiftSelector = false
-            },
-            onDismiss = { showShiftSelector = false },
-            onNavigateToSettings = onNavigateToSettings
+}
+
+/**
+ * Die Zeile „Schicht:“ mit dem EINEN Aufklappmenü (Prototyp `manuell.menue`): vor der Wahl
+ * „Schicht wählen ▾“, danach „<Name> ▾“. Der Text steht links und der Knopf rechts, unter 270 dp
+ * untereinander ([InhaltUndBedienung]) - ein langer Typname bricht sonst mitten im Wort.
+ * Ohne angebotenen Typ ist der Knopf gesperrt; [KeinTypHinweis] sagt dann, was zu tun ist.
+ */
+@Composable
+private fun SchichtMenue(
+    angebotene: List<ShiftDefinition>,
+    gewaehlt: ShiftDefinition?,
+    onSelectShift: (ShiftDefinition) -> Unit
+) {
+    var offen by remember { mutableStateOf(false) }
+
+    InhaltUndBedienung(
+        inhalt = { modifier ->
+            Text(
+                text = "Schicht:",
+                modifier = modifier,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    ) {
+        Box {
+            OutlinedButton(
+                onClick = { offen = true },
+                enabled = angebotene.isNotEmpty(),
+                modifier = Modifier.semantics { role = Role.DropdownList }
+            ) {
+                Text(ManuellerWeckerTexte.menueKnopf(gewaehlt))
+            }
+            DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
+                angebotene.forEach { typ ->
+                    DropdownMenuItem(
+                        text = { Text(typ.name) },
+                        trailingIcon = if (typ.id == gewaehlt?.id) {
+                            { Icon(Icons.Default.Check, contentDescription = "Ausgewählt") }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            onSelectShift(typ)
+                            offen = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Kein Typ mit Wecker an: der Hinweis und der bestehende Weg in die Einstellungen. */
+@Composable
+private fun KeinTypHinweis(onNavigateToSettings: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = ManuellerWeckerTexte.KEIN_TYP,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        OutlinedButton(onClick = onNavigateToSettings) {
+            Text(ManuellerWeckerTexte.ZU_EINSTELLUNGEN)
+        }
+    }
+}
+
+/**
+ * Die Texte des Blatts als reine Funktionen: eine Compose-Oberfläche lässt sich in diesem Modul
+ * nicht rendern, aber was sie SAGT, schon prüfen (`ManuellerWeckerAuswahlTest`).
+ */
+internal object ManuellerWeckerTexte {
+    const val SCHICHT_WAEHLEN = "Schicht wählen"
+
+    /** Gilt auch, wenn es Typen gibt, aber keiner einen eingeschalteten Wecker hat. */
+    const val KEIN_TYP =
+        "Kein Schichttyp hat einen eingeschalteten Wecker. Lege einen Typ an oder schalte seinen " +
+            "Wecker ein – das geht $SCHICHTTYPEN_ORT."
+
+    const val ZU_EINSTELLUNGEN = "Zu Einstellungen"
+
+    fun menueKnopf(gewaehlt: ShiftDefinition?): String = "${gewaehlt?.name ?: SCHICHT_WAEHLEN} ▾"
+
+    fun weckzeit(typ: ShiftDefinition): String = "Weckzeit: ${typ.getAlarmTimeFormatted()}"
+
+    /**
+     * EIN Satz unter dem Banner: was der manuelle Wecker vom Typ übernimmt - und nur, was belegt ist.
+     *
+     * - Die Weckzeit immer.
+     * - Das Licht, wenn der Typ eine eingeschaltete Lichtregel trägt: der `AlarmReceiver` ordnet
+     *   „<Typ> (Manuell)“ über `reinerSchichtname` dem Typ zu (`ManuellerWeckerLichtTest`).
+     * - Dimmen und „Nicht stören“ NICHT: beides rechnet über Kalendereinträge (Dienstzeit-Spannen),
+     *   und ein manueller Wecker hat keinen. Der Satz sagt das nur, wenn der Typ etwas davon hat -
+     *   sonst behauptete er eine Einstellung, die es nicht gibt.
+     *
+     * Dass der Wecker immer klingelt (auch bei einem stummen Typ), steht bewusst NICHT hier: der
+     * Satz nennt, was übernommen wird, und das Klingeln ist keine Übernahme.
+     */
+    fun uebernahme(typ: ShiftDefinition): String {
+        val licht = if (typ.licht.regeln.any { it.enabled }) " und das Licht" else ""
+        val satz = "Übernimmt die Weckzeit$licht von „${typ.name}“."
+        val dimmtOderStoert = (typ.dimmen.an && typ.dimmen.fenster.isNotEmpty()) ||
+            typ.nichtStoeren.solangeGedimmt || typ.nichtStoeren.waehrendEintrag
+        return if (dimmtOderStoert) {
+            "$satz Dimmen und „Nicht stören“ des Typs gelten nur an Tagen mit Kalendereintrag."
+        } else {
+            satz
+        }
     }
 }
 

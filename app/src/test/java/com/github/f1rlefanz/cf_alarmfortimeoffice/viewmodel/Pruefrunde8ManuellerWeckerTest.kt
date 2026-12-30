@@ -231,6 +231,8 @@ class Pruefrunde8ManuellerWeckerTest {
         val viewModel = buildViewModel(ShiftConfig(definitions = listOf(fruehAlt)))
         advanceUntilIdle()
         viewModel.selectManualAlarmDate(zukunftstag)
+        // #287: keine Vorbelegung mehr - der Nutzer waehlt den Typ im Aufklappmenue des Blatts.
+        viewModel.selectManualAlarmShift(fruehAlt)
         advanceUntilIdle()
 
         konfiguration.value = ShiftConfig(definitions = listOf(fruehNeu))
@@ -246,6 +248,38 @@ class Pruefrunde8ManuellerWeckerTest {
             "Die angezeigte Weckzeit stammt aus der Auswahl und muss mitziehen: ${stand.calculatedAlarmTime}",
             stand.calculatedAlarmTime?.contains("04:15") == true
         )
+    }
+
+    @Test
+    fun `das Blatt bietet nur Typen mit eingeschaltetem Wecker an und waehlt von sich aus keinen`() = runTest {
+        // #287 (SPEC E12, B4m): Typen mit Wecker aus stehen nicht im Aufklappmenue, und vor der Wahl
+        // steht dort "Schicht waehlen" - keine stille Vorbelegung mit der Weckzeit eines Typs, den der
+        // Nutzer nie angetippt hat.
+        val viewModel = buildViewModel(
+            ShiftConfig(definitions = listOf(fruehAlt, spaet.copy(weckerAn = false)))
+        )
+        advanceUntilIdle()
+
+        val stand = viewModel.manualAlarmState.value
+        assertEquals(listOf("early"), stand.availableShifts.map { it.id })
+        assertNull("Nichts vorbelegt", stand.selectedShift)
+        assertNull("Ohne Wahl keine Weckzeit", stand.calculatedAlarmTime)
+    }
+
+    @Test
+    fun `ein Typ, dessen Wecker ausgeschaltet wird, faellt aus der Auswahl und wird nicht still ersetzt`() = runTest {
+        val viewModel = buildViewModel(ShiftConfig(definitions = listOf(fruehAlt, spaet)))
+        advanceUntilIdle()
+        viewModel.selectManualAlarmShift(spaet)
+        advanceUntilIdle()
+
+        konfiguration.value = ShiftConfig(definitions = listOf(fruehAlt, spaet.copy(weckerAn = false)))
+        advanceUntilIdle()
+
+        val stand = viewModel.manualAlarmState.value
+        assertEquals(listOf("early"), stand.availableShifts.map { it.id })
+        assertNull("Keine fremde Weckzeit unter der alten Auswahl", stand.selectedShift)
+        assertNotNull("Der Wegfall wird benannt", stand.error)
     }
 
     @Test
@@ -270,6 +304,9 @@ class Pruefrunde8ManuellerWeckerTest {
     @Test
     fun `eine neu angelegte Schichtdefinition erscheint sofort in der Auswahl`() = runTest {
         val viewModel = buildViewModel(ShiftConfig(definitions = listOf(fruehAlt)))
+        advanceUntilIdle()
+        // #287: keine Vorbelegung mehr - die Auswahl, die nicht springen darf, trifft der Nutzer.
+        viewModel.selectManualAlarmShift(fruehAlt)
         advanceUntilIdle()
 
         konfiguration.value = ShiftConfig(definitions = listOf(fruehAlt, spaet))

@@ -382,7 +382,7 @@ internal object ManuellerWeckerTexte {
         val dimmtOderStoert = (typ.dimmen.an && typ.dimmen.fenster.isNotEmpty()) ||
             typ.nichtStoeren.solangeGedimmt || typ.nichtStoeren.waehrendEintrag
         return if (dimmtOderStoert) {
-            "$satz Dimmen und „Nicht stören“ richten sich nach dem Kalender, nicht nach diesem Wecker."
+            "$satz Dimmen und „Nicht stören“ bringt dieser Wecker nicht mit."
         } else {
             satz
         }

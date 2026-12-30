@@ -11,8 +11,17 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.service.RufbereitschaftAbfrage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpanStore
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigeneWeckerFormat
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.DeviceLocalFlagsGuard
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * Ein einzelner Einstellungswert, typerhaltend serialisiert.
@@ -42,6 +51,7 @@ data class StoredValue(
  * @param shiftConfig die Schichtdefinitionen - der aufwendigste Teil und der Grund fuer das
  *        ganze Feature. Geht bewusst durch das typisierte Modell und nicht als Rohwert.
  * @param settings Schluessel/Wert aus dem "settings"-Store, gefiltert (siehe [ConfigBackupFilter]).
+ *        Beim LESEN einer Datei geprueft ([SettingsBeimLesenGeprueft]).
  * @param hue Schluessel/Wert aus dem "hue_settings"-Store, gefiltert.
  */
 @Serializable
@@ -50,11 +60,58 @@ data class ConfigBackup(
     val appVersion: String = "",
     val createdAt: String = "",
     val shiftConfig: ShiftConfig? = null,
+    @Serializable(with = SettingsBeimLesenGeprueft::class)
     val settings: Map<String, StoredValue> = emptyMap(),
     val hue: Map<String, StoredValue> = emptyMap()
 ) {
     companion object {
         const val CURRENT_FORMAT_VERSION = 1
+    }
+}
+
+/**
+ * Liest die `settings` einer Datei und LEHNT SIE AB, wenn die eigenen Wecker darin unlesbar sind
+ * (#286, Festlegung des Betreuers: „Ein ungueltiger Eintrag lehnt den Import ab“).
+ *
+ * WARUM HIER und nicht als `structuralRejection` je Schluessel wie `dim_rules`: dieser Lauf durfte
+ * `ConfigBackupUseCase` nicht anfassen. Die Folge ist strenger als dort - die GANZE Datei wird
+ * abgelehnt, bevor irgendetwas geschrieben ist (`import()` dekodiert in `runCatching`, die
+ * Oberflaeche zeigt „Import fehlgeschlagen: <Grund>“). Ohne die Pruefung laege eine unlesbare
+ * Liste im Store: `EigeneWeckerStore.lesen()` meldete dann zwar laut einen Fehler statt „leer“,
+ * aber jeder eigene Wecker stuende still, bis jemand die Liste neu anlegt.
+ *
+ * NUR BEIM LESEN: der Export baut ein [ConfigBackup] aus dem lokalen Bestand, und ein dort
+ * unlesbarer Teil darf den Export der uebrigen Konfiguration nicht verhindern (Test haelt das fest).
+ */
+internal object SettingsBeimLesenGeprueft : KSerializer<Map<String, StoredValue>> {
+    private val karte = MapSerializer(String.serializer(), StoredValue.serializer())
+
+    override val descriptor: SerialDescriptor = karte.descriptor
+
+    override fun serialize(encoder: Encoder, value: Map<String, StoredValue>) =
+        karte.serialize(encoder, value)
+
+    override fun deserialize(decoder: Decoder): Map<String, StoredValue> {
+        val settings = karte.deserialize(decoder)
+        eigeneWeckerMangel(settings[EigeneWeckerStore.KEY.name])?.let { grund ->
+            throw SerializationException(
+                "Die eigenen Wecker in der Datei sind nicht lesbar ($grund) - nichts übernommen."
+            )
+        }
+        return settings
+    }
+
+    /** `null`, wenn kein Eintrag da ist oder er lesbar ist, sonst der Grund. */
+    private fun eigeneWeckerMangel(wert: StoredValue?): String? {
+        wert ?: return null
+        if (wert.type != "string") return "Typ '${wert.type}' statt 'string'"
+        val roh = wert.value ?: return "leerer Wert"
+        return try {
+            EigeneWeckerFormat.lese(roh)
+            null
+        } catch (e: IllegalArgumentException) {
+            e.message ?: "unlesbar"
+        }
     }
 }
 

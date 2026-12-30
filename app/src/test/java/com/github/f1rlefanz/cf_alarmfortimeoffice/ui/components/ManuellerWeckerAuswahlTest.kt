@@ -116,7 +116,7 @@ class ManuellerWeckerAuswahlTest {
             ManuellerWeckerTexte.uebernahme(ausgeschaltet)
         )
 
-        val klausel = "Dimmen und „Nicht stören“ des Typs gelten nur an Tagen mit Kalendereintrag."
+        val klausel = "Dimmen und „Nicht stören“ richten sich nach dem Kalender, nicht nach diesem Wecker."
         val mitDimmen = schlicht.copy(dimmen = TypDimmen().mitFenster(listOf(TypDimmFenster())))
         val mitDnd = schlicht.copy(nichtStoeren = TypNichtStoeren(waehrendEintrag = true))
         assertTrue(ManuellerWeckerTexte.uebernahme(mitDimmen).endsWith(klausel))

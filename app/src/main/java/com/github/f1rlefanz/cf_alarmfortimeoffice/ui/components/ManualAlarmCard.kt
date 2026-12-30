@@ -369,7 +369,9 @@ internal object ManuellerWeckerTexte {
      *   „<Typ> (Manuell)“ über `reinerSchichtname` dem Typ zu (`ManuellerWeckerLichtTest`).
      * - Dimmen und „Nicht stören“ NICHT: beides rechnet über Kalendereinträge (Dienstzeit-Spannen),
      *   und ein manueller Wecker hat keinen. Der Satz sagt das nur, wenn der Typ etwas davon hat -
-     *   sonst behauptete er eine Einstellung, die es nicht gibt.
+     *   sonst behauptete er eine Einstellung, die es nicht gibt. Bewusst NICHT „gelten nur an Tagen
+     *   mit Kalendereintrag“ (so stand es als Beispiel im Issue): steht „Ohne Kalendereintrag“ auf
+     *   „Wie <Typ>“, dimmt der Typ auch an leeren Tagen (Prüfer #287, `TypDimmQuelle.festeZeile`).
      *
      * Dass der Wecker immer klingelt (auch bei einem stummen Typ), steht bewusst NICHT hier: der
      * Satz nennt, was übernommen wird, und das Klingeln ist keine Übernahme.
@@ -380,7 +382,7 @@ internal object ManuellerWeckerTexte {
         val dimmtOderStoert = (typ.dimmen.an && typ.dimmen.fenster.isNotEmpty()) ||
             typ.nichtStoeren.solangeGedimmt || typ.nichtStoeren.waehrendEintrag
         return if (dimmtOderStoert) {
-            "$satz Dimmen und „Nicht stören“ des Typs gelten nur an Tagen mit Kalendereintrag."
+            "$satz Dimmen und „Nicht stören“ richten sich nach dem Kalender, nicht nach diesem Wecker."
         } else {
             satz
         }

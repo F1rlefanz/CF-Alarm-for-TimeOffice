@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.ProbeZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.WecktonAnstieg
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.rememberWeckerStand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DIENST_FAELLT_AUS_KNOPF
@@ -48,6 +49,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WeckerZ
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.alsSkipLage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.leerzustandText
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.nichtWeckenHinweis
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagesCodes
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.spannenFuerTagesliste
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.weckerZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.zustandsHinweisText
@@ -127,6 +129,8 @@ fun WeckerTabContent(
     tagFreigabeState: TagFreigabeUiState,
     wirkungen: Map<String, SchichtWirkung>,
     vorausschauTage: Int,
+    /** Die Termine, die die App geladen hat - nur gelesen, für die Codes in „Dienst fällt aus“. */
+    kalenderEintraege: List<CalendarEvent>,
     snoozeMinutes: Int,
     wecktonAnstieg: WecktonAnstieg,
     probeZustand: ProbeZustand,
@@ -336,9 +340,14 @@ fun WeckerTabContent(
     }
 
     zeitraumBeginn?.let { epochentag ->
+        // Nur solange der Dialog offen ist gerechnet: ein Code je Tag aus den geladenen Terminen
+        // und den Typen (rein gelesen, nichts gespeichert).
+        val definitionen = config?.definitions.orEmpty()
+        val codes = remember(kalenderEintraege, definitionen) { tagesCodes(kalenderEintraege, definitionen) }
         DienstFaelltAusDialog(
             beginn = LocalDate.ofEpochDay(epochentag),
             heute = heute,
+            codes = codes,
             onFreigeben = { von, bis ->
                 zeitraumBeginn = null
                 onZeitraumFreigeben(von, bis)

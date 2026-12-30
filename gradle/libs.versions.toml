@@ -1,5 +1,5 @@
 [versions]
-agp = "9.4.0"
+agp = "9.5.3"
 ksp = "2.3.6"
 gson = "2.15.0"
 kotlin = "2.4.10"

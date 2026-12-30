@@ -153,39 +153,8 @@ function FremdesGeraet() {
     return @($zeilen | Where-Object { $_ -notmatch '^emulator-' }).Count -gt 0
 }
 
-function EmulatorBereit() {
-    # Liefert $true, wenn emulator-5554 bereit ist. Sonst $false mit Grund in STATUS.txt - nie endlos
-    # warten (05.11.2026: das AVD war geloescht, wait-for-device hing 30 min ohne jede Meldung).
-    $da = (& $Adb devices) -match "^$Emu\s+device"
-    if ($da) { return $true }
-    if ($DryRun) { Log 'DRYRUN: Emulator wuerde gestartet'; return $true }
-    $emuExe = Join-Path $Sdk 'emulator\emulator.exe'
-    $avds = @(& $emuExe -list-avds 2>$null | ForEach-Object { "$_".Trim() })
-    if ($avds -notcontains $Avd) {
-        Log "Emulator-Geraet $Avd gibt es nicht (vorhanden: $($avds -join ', ')) - braucht den Eigentuemer"
-        return $false
-    }
-    Log 'Emulator laeuft nicht - starte ihn'
-    Start-Process -FilePath $emuExe -ArgumentList @('-avd', $Avd, '-timezone', 'Europe/Berlin', '-no-snapshot-save') -WindowStyle Minimized
-    $bereit = $false
-    for ($i = 0; $i -lt 60; $i++) {   # hoechstens 5 min
-        Start-Sleep -Seconds 5
-        if (((& $Adb -s $Emu shell getprop sys.boot_completed 2>$null) | Out-String).Trim() -eq '1') { $bereit = $true; break }
-    }
-    if (-not $bereit) { Log "Emulator $Avd ist nach 5 min nicht hochgefahren - braucht den Eigentuemer"; return $false }
-    # Test-PIN 1234 (Emulator braucht eine Sperre fuer Direct-Boot-Tests, Memory env_emulator_needs_pin_for_directboot)
-    # Android 17 (CFAlarm_Umbau) oeffnet die PIN-Eingabe erst nach Aus/An und Wischen, und `input text`
-    # kommt dort nicht an - die Ziffern als Tastencodes (KEYCODE_1..4 = 8..11). Gemessen 22.11.2026.
-    for ($v = 0; $v -lt 3; $v++) {
-        foreach ($k in @(26, 26, 82)) { & $Adb -s $Emu shell input keyevent $k | Out-Null; Start-Sleep -Milliseconds 800 }
-        & $Adb -s $Emu shell input swipe 540 2000 540 600 300 | Out-Null
-        foreach ($k in @(8, 9, 10, 11, 66)) { & $Adb -s $Emu shell input keyevent $k | Out-Null }
-        Start-Sleep -Seconds 2
-        if (((& $Adb -s $Emu shell dumpsys trust) | Out-String) -match 'deviceLocked=0') { return $true }
-    }
-    Log "Emulator $Avd laesst sich nicht entsperren - braucht den Eigentuemer"
-    return $false
-}
+# Pruefen, Kaltstart und Entsperren des Emulators: eigene Datei, auch einzeln aufrufbar (Hergang dort).
+. (Join-Path $PSScriptRoot 'emulator.ps1')
 
 function Worktree([string]$name, [string]$branch, [string]$basis) {
     $pfad = Join-Path $WtBase $name
@@ -389,7 +358,7 @@ KONTINGENT: Ein Workflow mit Fable-Agenten hat am 17.10.2026 zweimal ein ganzes 
 - Liegt diese Datei schon vor (Teilarbeit eines frueheren Anlaufs): NICHT neu suchen. Nur fortsetzen (fehlende Urteile, Fixes) und nur die Commits seit dem dort genannten Stand pruefen.
 - Halte jede bestandene Pruefung aus Schritt 3 mit Zeit und Commit in $Proj\etappe-$n-abschluss.md fest; bei einer Fortsetzung nur wiederholen, was die Commits seitdem betreffen koennen.
 - Fruehere Anlaeufe: $Logs\etappe-$n-abschluss-*.log (lesbares Live-Log).
-- Es gibt nur EIN Emulator-Geraet ($Avd, emulator-5554); ein zweites (frueher R8_Smoke) existiert nicht mehr. Release-Kaltstart deshalb nacheinander auf demselben Geraet: Release-APK installieren, Kaltstart pruefen, danach die Debug-APK wieder installieren. Keine neuen Geraete anlegen.
+- Es gibt nur EIN Emulator-Geraet ($Avd, emulator-5554); ein zweites (frueher R8_Smoke) existiert nicht mehr. Release-Kaltstart deshalb nacheinander auf demselben Geraet: Release-APK installieren, Kaltstart pruefen, danach die Debug-APK wieder installieren. Keine neuen Geraete anlegen. Haengt der Emulator (z. B. nach adb reboot): powershell -ExecutionPolicy Bypass -File tools\umbau\emulator.ps1 - es startet ihn kalt neu und entsperrt ihn; danach die Pruefung wiederholen, nicht aufgeben. adb wait-for-device und Schleifen auf adb shell nie ohne Zeitgrenze.
 - Nach dem Push auf main: auf veroeffentlichen.yml warten (gh run watch --exit-status). Scheitert nur der Upload an einem voruebergehenden Google-Fehler (z. B. 'service is currently unavailable'), einmal gh run rerun --failed. Erst ein gruener Upload ist ausgeliefert; sonst Bericht im Epic (17.10.2026: 1.57.0 scheiterte zuerst daran).
 Fertig erst, wenn jede Pruefung aus Schritt 3 mit Beleg im Transcript steht, main gemergt, Bump (Minor; Etappe 0 nur Patch, sie enthaelt nur Fehlerbehebungen) und Changelog gepusht sind (Schleuse gruen), #$($etIssue.number) geschlossen und ein Bericht im Epic steht.
 Ist eine Pruefung rot und nicht behebbar: nichts nach main, Bericht in #$($etIssue.number), Label blockiert. Konsultiere den Advisor vor dem Merge nach main. Keine Rueckfragen. Stoppe nach 80 Turns.

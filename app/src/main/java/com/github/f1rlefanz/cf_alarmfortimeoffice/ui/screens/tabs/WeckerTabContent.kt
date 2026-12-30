@@ -203,7 +203,10 @@ fun WeckerTabContent(
     // waehrend einer laeuft, kehrt jeder Tap wortlos zurueck. Also sind waehrenddessen ALLE
     // Knoepfe gesperrt, nicht nur der des laufenden Vorgangs.
     val gesperrt = skipState.isLoading || tagFreigabeState.isLoading
-    // #142: Beginn des offenen Zeitraum-Dialogs als Epochentag (null = zu) - ueberlebt das Drehen.
+    // #142: der Zeitraum-Dialog - offen oder zu, dazu der Beginn als Epochentag (null = ohne Beginn:
+    // der runde Knopf der Karte oeffnet leer, „Mehrere Tage …“ uebergibt seinen Tag). Beides
+    // ueberlebt das Drehen.
+    var zeitraumOffen by rememberSaveable { mutableStateOf(false) }
     var zeitraumBeginn by rememberSaveable { mutableStateOf<Long?>(null) }
     val aktionen = TagesAktionen(
         gesperrt = gesperrt,
@@ -212,7 +215,10 @@ fun WeckerTabContent(
         onDochWecken = onCancelSkip,
         onDienstFaelltAus = onTagFreigeben,
         onZuruecknehmen = onFreigabeZuruecknehmen,
-        onMehrereTage = { zeitraumBeginn = it.toEpochDay() }
+        onMehrereTage = {
+            zeitraumBeginn = it.toEpochDay()
+            zeitraumOffen = true
+        }
     )
 
     // Der geoeffnete Tag als Epochentag: ein LocalDate laesst sich nicht im Bundle sichern.
@@ -283,12 +289,16 @@ fun WeckerTabContent(
                     WeckerBereich.DIENST_FAELLT_AUS -> KopfKarte(
                         bereich = bereich,
                         bedienung = {
-                            // Oeffnet den Zeitraum-Dialog ab heute; gesperrt wie jeder Knopf der
-                            // Karten, solange ein Vorgang laeuft (siehe `gesperrt`).
+                            // Oeffnet den Zeitraum-Dialog ohne Beginn (der erste Tipp ist der Beginn);
+                            // gesperrt wie jeder Knopf der Karten, solange ein Vorgang laeuft (siehe
+                            // `gesperrt`).
                             RundKnopf(
                                 symbol = Icons.Filled.EventBusy,
                                 beschreibung = DIENST_FAELLT_AUS_KNOPF,
-                                onClick = { zeitraumBeginn = heute.toEpochDay() },
+                                onClick = {
+                                    zeitraumBeginn = null
+                                    zeitraumOffen = true
+                                },
                                 enabled = !gesperrt
                             )
                         }
@@ -339,20 +349,24 @@ fun WeckerTabContent(
         }
     }
 
-    zeitraumBeginn?.let { epochentag ->
+    if (zeitraumOffen) {
         // Nur solange der Dialog offen ist gerechnet: ein Code je Tag aus den geladenen Terminen
         // und den Typen (rein gelesen, nichts gespeichert).
         val definitionen = config?.definitions.orEmpty()
         val codes = remember(kalenderEintraege, definitionen) { tagesCodes(kalenderEintraege, definitionen) }
         DienstFaelltAusDialog(
-            beginn = LocalDate.ofEpochDay(epochentag),
+            beginn = zeitraumBeginn?.let(LocalDate::ofEpochDay),
             heute = heute,
             codes = codes,
             onFreigeben = { von, bis ->
+                zeitraumOffen = false
                 zeitraumBeginn = null
                 onZeitraumFreigeben(von, bis)
             },
-            onAbbrechen = { zeitraumBeginn = null }
+            onAbbrechen = {
+                zeitraumOffen = false
+                zeitraumBeginn = null
+            }
         )
     }
 }

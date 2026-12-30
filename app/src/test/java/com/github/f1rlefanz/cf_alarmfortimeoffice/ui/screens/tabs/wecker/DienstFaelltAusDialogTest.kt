@@ -75,6 +75,30 @@ class DienstFaelltAusDialogTest {
         assertEquals(ZeitraumAuswahl(von = tag15.plusDays(3)), tippeTag(voll, tag15.plusDays(3)))
     }
 
+    @Test
+    fun `der runde Knopf oeffnet ohne Beginn - der erste Tipp ist der Beginn, nicht das Ende`() {
+        // Bisher oeffnete der Dialog mit heute als Beginn: ein Tipp auf den 5.1. gab 30.12.-5.1. frei.
+        val offen = startAuswahl(null, heute)
+        assertEquals(ZeitraumAuswahl(), offen)
+        assertFalse(zeitraumGueltig(offen.von, offen.bis))
+        assertEquals(
+            "Wähle den ersten Tag, bei mehreren Tagen auch den letzten.",
+            zeitraumZusammenfassung(offen.von, offen.bis)
+        )
+        val nachTipp = tippeTag(offen, LocalDate.of(2027, 1, 5))
+        assertEquals(ZeitraumAuswahl(von = LocalDate.of(2027, 1, 5)), nachTipp)
+        assertTrue(zeitraumGueltig(nachTipp.von, nachTipp.bis))
+        assertEquals(YearMonth.from(heute), startMonat(null, heute))
+    }
+
+    @Test
+    fun `Mehrere Tage uebergibt den angetippten Tag als Beginn, ein vergangener Tag zaehlt als heute`() {
+        assertEquals(ZeitraumAuswahl(von = tag15), startAuswahl(tag15, heute))
+        assertEquals(YearMonth.of(2027, 1), startMonat(tag15, heute))
+        assertEquals(ZeitraumAuswahl(von = heute), startAuswahl(LocalDate.of(2026, 12, 1), heute))
+        assertEquals(YearMonth.from(heute), startMonat(LocalDate.of(2026, 12, 1), heute))
+    }
+
     // ---- Monatsraster ----------------------------------------------------------------------
 
     private val januar = YearMonth.of(2027, 1)

@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,13 +48,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.TagFreigabeUseCase
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.KnopfZeile
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.text.kurzesDatum
 import java.time.LocalDate
 import java.time.YearMonth
@@ -131,6 +134,19 @@ internal fun tippeTag(auswahl: ZeitraumAuswahl, tag: LocalDate): ZeitraumAuswahl
         else -> ZeitraumAuswahl(von = von, bis = tag)
     }
 }
+
+/**
+ * PURE, TESTBAR: womit der Dialog öffnet. Der runde Knopf der Karte öffnet OHNE Beginn (`null`):
+ * der erste Tipp ist dann der Beginn, wie im Prototyp (`kalVon: null`). „Mehrere Tage …“ aus dem
+ * Tag-Fenster übergibt den Tag, den der Nutzer schon angetippt hat; er ist der Beginn. Ein Tag vor
+ * heute gilt als heute (gesperrt wäre er ohnehin).
+ */
+internal fun startAuswahl(beginn: LocalDate?, heute: LocalDate): ZeitraumAuswahl =
+    ZeitraumAuswahl(von = beginn?.let { maxOf(it, heute) })
+
+/** Der Monat, in dem der Dialog öffnet: der des Beginns, sonst der von heute. */
+internal fun startMonat(beginn: LocalDate?, heute: LocalDate): YearMonth =
+    YearMonth.from(maxOf(beginn ?: heute, heute))
 
 // ---- Monatsraster -------------------------------------------------------------------------
 
@@ -230,22 +246,24 @@ internal fun monatsZellen(
  * Der Zustand (Auswahl, Monat) ueberlebt Drehen und Dunkelmodus als Epochentage - ein `LocalDate`
  * laesst sich nicht im Bundle sichern.
  *
- * @param beginn vorausgewaehlter erster Tag (der angetippte Tag bzw. heute); der Dialog oeffnet in
- *   dessen Monat.
+ * @param beginn vorausgewaehlter erster Tag - nur bei „Mehrere Tage …“ (der Tag, den der Nutzer schon
+ *   angetippt hat); der runde Knopf der Karte uebergibt `null`, dann ist der erste Tipp der Beginn
+ *   (Prototyp `kalVon: null`, siehe [startAuswahl]). Der Dialog oeffnet im Monat des Beginns, sonst
+ *   in dem von heute.
  * @param codes Kalender-Code je Tag; ein Tag ohne geladene Termine fehlt (Zelle ohne Code).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DienstFaelltAusDialog(
-    beginn: LocalDate,
+    beginn: LocalDate?,
     heute: LocalDate,
     codes: Map<LocalDate, String>,
     onFreigeben: (von: LocalDate, bis: LocalDate) -> Unit,
     onAbbrechen: () -> Unit
 ) {
-    val start = maxOf(beginn, heute)
-    var vonTag by rememberSaveable { mutableStateOf<Long?>(start.toEpochDay()) }
+    var vonTag by rememberSaveable { mutableStateOf(startAuswahl(beginn, heute).von?.toEpochDay()) }
     var bisTag by rememberSaveable { mutableStateOf<Long?>(null) }
-    var monatsErster by rememberSaveable { mutableLongStateOf(start.withDayOfMonth(1).toEpochDay()) }
+    var monatsErster by rememberSaveable { mutableLongStateOf(startMonat(beginn, heute).atDay(1).toEpochDay()) }
 
     val auswahl = ZeitraumAuswahl(vonTag?.let(LocalDate::ofEpochDay), bisTag?.let(LocalDate::ofEpochDay))
     val monat = YearMonth.from(LocalDate.ofEpochDay(monatsErster))
@@ -308,10 +326,14 @@ internal fun DienstFaelltAusDialog(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
                     )
                 }
-                KnopfZeile(
+                // Paar rechts unten wie im Prototyp (`justify-content: flex-end; gap: 10px`); FlowRow statt
+                // KnopfZeile, weil KnopfZeile die Zeile fuellt - bricht das Paar bei grosser Schrift um,
+                // stehen die Knoepfe rechtsbuendig untereinander, nichts wird gekuerzt.
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
                 ) {
                     TextButton(onClick = onAbbrechen) { Text(ZEITRAUM_ABBRECHEN) }
                     TextButton(
@@ -401,21 +423,20 @@ private fun TagesZelleAnsicht(zelle: TagesZelle, modifier: Modifier, onTipp: () 
         zelle.lage == ZellenLage.DAZWISCHEN -> farben.onPrimaryContainer
         else -> farben.onSurface
     }
-    val codeFarbe: Color = when {
-        zelle.gesperrt -> textFarbe
-        gewaehlt -> textFarbe
-        else -> farben.onSurfaceVariant
-    }
-    val form = RoundedCornerShape(8.dp)
+    val codeFarbe: Color = if (zelle.gesperrt || gewaehlt) textFarbe else farben.onSurfaceVariant
+    // Wie `.kz.ende` / `.kz-mitte` im Prototyp: Beginn und Ende sind rund, das Band dazwischen ist
+    // eckig und laeuft innerhalb der Woche ohne Luecke durch (nur Abstand zwischen den Reihen).
+    val form = if (zelle.lage == ZellenLage.DAZWISCHEN) RectangleShape else RoundedCornerShape(22.dp)
     Column(
         modifier = modifier
+            .padding(vertical = 2.dp)
             .fillMaxHeight()
             .heightIn(min = 48.dp)
-            .padding(1.dp)
             .clip(form)
             .background(flaeche)
             .then(
-                if (zelle.heute && !gewaehlt) Modifier.border(BorderStroke(1.dp, farben.primary), form) else Modifier
+                // `.kz.heute`: ein Ring um heute, solange es nicht selbst gewaehlt ist.
+                if (zelle.heute && !gewaehlt) Modifier.border(BorderStroke(1.5.dp, farben.onSurface), form) else Modifier
             )
             .clickable(enabled = !zelle.gesperrt, role = Role.Button, onClick = onTipp)
             .semantics {
@@ -429,14 +450,18 @@ private fun TagesZelleAnsicht(zelle: TagesZelle, modifier: Modifier, onTipp: () 
         Text(
             zelle.datum.dayOfMonth.toString(),
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (zelle.lage == ZellenLage.BEGINN_ODER_ENDE) FontWeight.ExtraBold else null,
             color = textFarbe
         )
-        Text(
-            zelle.code,
-            style = MaterialTheme.typography.labelSmall,
-            color = codeFarbe,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        // Ohne Code keine zweite Zeile: die Zahl steht dann in der Mitte der Zelle (Prototyp `.kz`).
+        if (zelle.code.isNotEmpty()) {
+            Text(
+                zelle.code,
+                style = MaterialTheme.typography.labelSmall,
+                color = codeFarbe,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

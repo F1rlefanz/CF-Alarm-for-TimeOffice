@@ -285,6 +285,8 @@ internal fun DienstFaelltAusDialog(
                     Text(
                         DIENST_FAELLT_AUS_TITEL,
                         style = MaterialTheme.typography.titleLarge,
+                        // Prototyp `.t`: der Titel ist fett (700), der Monat darunter klein und grau.
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .semantics { heading() }
                             .padding(start = 24.dp, end = 24.dp, top = 16.dp)
@@ -368,7 +370,8 @@ private fun MonatsKopf(
         }
         Text(
             titel,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             // Wer blaettert, hoert den neuen Monat, ohne ihn zu suchen.
             modifier = Modifier
@@ -420,10 +423,11 @@ private fun TagesZelleAnsicht(zelle: TagesZelle, modifier: Modifier, onTipp: () 
     val textFarbe: Color = when {
         zelle.gesperrt -> farben.onSurface.copy(alpha = 0.38f)
         zelle.lage == ZellenLage.BEGINN_ODER_ENDE -> farben.onPrimary
-        zelle.lage == ZellenLage.DAZWISCHEN -> farben.onPrimaryContainer
         else -> farben.onSurface
     }
-    val codeFarbe: Color = if (zelle.gesperrt || gewaehlt) textFarbe else farben.onSurfaceVariant
+    // Wie `.kz-mitte` im Prototyp: das Band faerbt nur den Grund, Zahl und Code bleiben neutral.
+    val codeFarbe: Color =
+        if (zelle.gesperrt || zelle.lage == ZellenLage.BEGINN_ODER_ENDE) textFarbe else farben.onSurfaceVariant
     // Wie `.kz.ende` / `.kz-mitte` im Prototyp: Beginn und Ende sind rund, das Band dazwischen ist
     // eckig und laeuft innerhalb der Woche ohne Luecke durch (nur Abstand zwischen den Reihen).
     val form = if (zelle.lage == ZellenLage.DAZWISCHEN) RectangleShape else RoundedCornerShape(22.dp)

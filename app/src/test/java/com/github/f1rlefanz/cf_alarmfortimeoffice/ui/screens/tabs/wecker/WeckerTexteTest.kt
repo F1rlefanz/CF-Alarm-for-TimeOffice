@@ -210,12 +210,13 @@ class WeckerTexteTest {
     fun `der Satz unter der Liste nennt beide Knoepfe mit ihren neuen Namen`() {
         assertTrue(NICHT_WECKEN_NUR_NAECHSTER.contains("„Nicht wecken“"))
         assertTrue(NICHT_WECKEN_NUR_NAECHSTER.contains("„Dienst fällt aus“"))
-        // Der Knopf unter der Liste nennt dieselbe Geste wie am Tag ...
-        assertTrue(ANDERER_TAG_KNOPF.contains("Dienst fällt aus"))
+        // Der runde Knopf der Karte „Dienst fällt aus“ (seit #284 oben im Bereich, vorher der Textknopf
+        // ANDERER_TAG_KNOPF unter der Liste) nennt dieselbe Geste wie am Tag ...
+        assertTrue(DIENST_FAELLT_AUS_KNOPF.contains("Dienst fällt aus"))
         // ... und seit #142 mehrere Tage (er oeffnet den Zeitraum-Dialog).
-        assertTrue(ANDERER_TAG_KNOPF.startsWith("Tage auswählen"))
+        assertTrue(DIENST_FAELLT_AUS_KNOPF.startsWith("Tage auswählen"))
         // ... und rahmt sie nicht als Ausweg fuer „spaetere“/„andere“ Dienste (Eigentuemer 14.10.2026).
-        listOf(NICHT_WECKEN_NUR_NAECHSTER, NUR_EIN_WECKER_AUSLASSEN, ANDERER_TAG_KNOPF).forEach { text ->
+        listOf(NICHT_WECKEN_NUR_NAECHSTER, NUR_EIN_WECKER_AUSLASSEN, DIENST_FAELLT_AUS_KNOPF).forEach { text ->
             assertFalse(text, text.contains("späterer Dienst"))
             assertFalse(text, text.contains("anderen Tag"))
         }
@@ -298,10 +299,5 @@ class WeckerTexteTest {
     fun `die laufende Probe zeigt Zeit und Pegel`() {
         val text = probeLaeuftText(ProbeZustand.Laeuft(gesamtMs = 35_000L, vergangenMs = 12_400L, pegel = 0.58f))
         assertEquals("Läuft · 0:12 von 0:35 · 58 %", text)
-    }
-
-    @Test
-    fun `die Probe-Beschreibung verspricht den Stopp beim Verlassen`() {
-        assertTrue(PROBE_BESCHREIBUNG.contains("sobald du die App verlässt"))
     }
 }

@@ -32,11 +32,11 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.ProbeZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.WecktonAnstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.rememberWeckerStand
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.Abschnittstitel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DIENST_FAELLT_AUS_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DienstFaelltAusDialog
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KlangKarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KopfKarte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.ListenUeberschrift
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.MANUELLER_WECKER_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.RundKnopf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagDetails
@@ -392,7 +392,7 @@ private fun GestellteWecker(
     vorausschauTage: Int,
     onOeffnen: (LocalDate) -> Unit
 ) {
-    Abschnittstitel(WeckerBereich.GESTELLTE_WECKER.titel)
+    ListenUeberschrift(WeckerBereich.GESTELLTE_WECKER.titel)
 
     if (tage.isEmpty()) {
         Text(

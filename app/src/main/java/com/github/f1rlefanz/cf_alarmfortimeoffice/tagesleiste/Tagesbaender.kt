@@ -487,7 +487,9 @@ private fun bezugVon(t: TagesSpanne, slots: List<DimWindowResolver.AlarmSlot>, z
  * Licht um einen Wecker, der klingelt: [licht] rechnet am Weckpunkt der Leiste, uebernommen werden nur die
  * ABSTAENDE zu ihm, auf die echte Weckzeit gesetzt. Zugeordnet wird wie im `AlarmReceiver`
  * (`findDefinitionFor(reinerSchichtname(...))`); ohne Typ laufen keine Hue-Regeln. Ein Bereich bis
- * [TAGESLEISTE_MIN] heisst "kein Auto-Aus" (siehe [licht]) - dann gibt es kein "Licht aus".
+ * [TAGESLEISTE_MIN] heisst "kein Auto-Aus" (siehe [licht]) - dann gibt es kein "Licht aus", und der
+ * Balken endet am Ende des Wecktags: 2880 ist nur der Rand der Typ-Leiste, kein Zeitpunkt, an dem
+ * etwas geschieht (sonst stuende am Folgetag bis 18:00 ein erfundenes Licht).
  */
 private fun lichtUm(
     wecker: AlarmInfo,
@@ -514,13 +516,15 @@ private fun lichtUm(
         tageslicht = tageslicht?.let { TageslichtAmMustertag(ortszeit.toLocalDate(), it) }
     )
     fun echt(minute: Int) = wecker.triggerTime + (minute - weckMin) * MINUTE_MS
+    val endeWecktag = tagesbeginn(ortszeit.toLocalDate().plusDays(1), zone)
     return licht(eingabe, einstellungen, quelle.vorlaufMinuten).map { b ->
         when (b.art) {
             LichtArt.SONNENAUFGANG -> Abschnitt(Spur.LICHT, echt(b.vonMin), echt(b.bisMin), "Licht: Sonnenaufgang beginnt", null)
-            LichtArt.AN -> Abschnitt(
-                Spur.LICHT, echt(b.vonMin), echt(b.bisMin), "Licht an",
-                if (b.bisMin >= TAGESLEISTE_MIN) null else "Licht aus"
-            )
+            LichtArt.AN -> if (b.bisMin >= TAGESLEISTE_MIN) {
+                Abschnitt(Spur.LICHT, echt(b.vonMin), maxOf(endeWecktag, echt(b.vonMin)), "Licht an", null)
+            } else {
+                Abschnitt(Spur.LICHT, echt(b.vonMin), echt(b.bisMin), "Licht an", "Licht aus")
+            }
         }
     }
 }

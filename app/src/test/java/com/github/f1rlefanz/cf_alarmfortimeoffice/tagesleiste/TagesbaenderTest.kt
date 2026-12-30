@@ -3,6 +3,11 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimOverlayPrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimWindowResolver
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.TypDimmQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.ActionType
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueLightAction
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueTimeRange
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.TargetType
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragEinstellungen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
@@ -220,5 +225,40 @@ class TagesbaenderTest {
         val gelesen = tage(eingabe(config, spannen), mittwoch, mittwoch.plusDays(1)).single()
         assertEquals(emptyList<Spur>(), gelesen.nichtLesbar)
         assertTrue(gelesen.balken.any { it.spur == Spur.DIMMEN })
+    }
+    @Test
+    fun `Licht ohne Auto-Aus endet am Ende des Wecktags, nicht erfunden am Folgetag`() {
+        val montag = LocalDate.of(2027, 1, 4)
+        val frueh = typ("f", "Frühdienst", ShiftKategorie.DIENST, LocalTime.of(5, 0))
+        fun regel(dauer: Int?) = HueSchedule(
+            id = "r-$dauer", name = "Frühdienst", shiftPattern = "Frühdienst", enabled = true,
+            timeRanges = listOf(
+                HueTimeRange(listOf(HueLightAction(TargetType.GROUP, "1", actionType = ActionType.TURN_ON, on = true, duration = dauer, isGroup = true)))
+            )
+        )
+        fun lichtTage(dauer: Int?) = inKalendertage(
+            baender(
+                TagesbandEingabe(
+                    typen = Quelle.Bekannt(ShiftConfig(definitions = listOf(frueh))),
+                    spannen = Quelle.Bekannt(listOf(ShiftSpan("Frühdienst", ms(montag, 6), ms(montag, 14), ms(montag, 5)))),
+                    wecker = Quelle.Bekannt(listOf(AlarmInfo(id = 1, shiftId = "f", shiftName = "Frühdienst", triggerTime = ms(montag, 5), formattedTime = "05:00", eventId = "ev"))),
+                    licht = Quelle.Bekannt(LichtQuelle(konfiguriert = true, regeln = listOf(regel(dauer))) { _, _, _, _ -> null }),
+                    zone = zone
+                ),
+                ms(montag, 0), ms(montag.plusDays(2), 0)
+            )
+        )
+
+        val offen = lichtTage(dauer = null)
+        assertEquals(listOf(Balken(Spur.LICHT, 5 * 60, 24 * 60)), offen[0].balken.filter { it.spur == Spur.LICHT })
+        assertEquals(listOf("Licht an"), offen[0].ereignisse.filter { it.spur == Spur.LICHT }.map { it.text })
+        assertTrue("kein Licht am Folgetag", offen[1].balken.none { it.spur == Spur.LICHT })
+
+        val mitAus = lichtTage(dauer = 30)
+        assertEquals(listOf(Balken(Spur.LICHT, 5 * 60, 5 * 60 + 30)), mitAus[0].balken.filter { it.spur == Spur.LICHT })
+        assertEquals(
+            listOf("05:00" to "Licht an", "05:30" to "Licht aus"),
+            mitAus[0].ereignisse.filter { it.spur == Spur.LICHT }.map { it.zeit to it.text }
+        )
     }
 }

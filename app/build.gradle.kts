@@ -17,7 +17,11 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.github.f1rlefanz.cf_alarmfortimeoffice"
-    compileSdk = 37
+    // 37.2 statt 37.0: Compose 1.13 (BOM 2026.12.00) verlangt mindestens 37.1. Nur zum Kompilieren,
+    // targetSdk bleibt 37.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     // SIGNIERUNG NUR, WENN DER SCHLUESSEL DA IST. Ohne das scheitert `assembleRelease` in der CI am
     // fehlenden Keystore - und genau deshalb hat die CI den Release-Pfad bisher gar nicht gebaut,

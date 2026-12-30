@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlarmAdd
+import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,15 +31,19 @@ import androidx.compose.ui.unit.dp
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.ProbeZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.WecktonAnstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.SwitchRow
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.rememberWeckerStand
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.ANDERER_TAG_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.Abschnittstitel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DIENST_FAELLT_AUS_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DienstFaelltAusDialog
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KlangKarte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KopfKarte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.MANUELLER_WECKER_KNOPF
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.RundKnopf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagDetails
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagKarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagesAktionen
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WECKER_BEREICHE
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WeckerBereich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WeckerZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.alsSkipLage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.leerzustandText
@@ -51,6 +58,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SchichtWirkung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.ShiftUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.TagFreigabeUiState
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.WeckerTag
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.baueWeckerTage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.sichtbarerFreigabeHinweis
 import java.time.LocalDate
@@ -95,11 +103,13 @@ internal fun autoAlarmSchalterBedienbar(
 ): Boolean = shiftConfigGeladen && !masterPausePaused
 
 /**
- * Der Wecker-Tab als Tagesliste (Issue #139, Variante A).
+ * Der Bereich „Wecker“ (Issue #139, Umbau Etappe 6 / #284).
  *
- * REIHENFOLGE: Zustandshinweis (hoechstens einer) -> Liste der gestellten Wecker -> „Wie der Wecker
- * klingt“ -> „Automatik“. Zuerst steht, was als Naechstes passiert; Einstellungen darunter. Die
- * Schichttypen sind Einrichtung und stehen seit #139 in den Einstellungen.
+ * REIHENFOLGE: Zustandshinweis (hoechstens einer) und Meldungen, dann die Bereiche in der
+ * Reihenfolge von [WECKER_BEREICHE]: Karte „Manueller Wecker“ -> „Dienst fällt aus“ -> „Wie der
+ * Wecker klingt“ -> „Automatische Alarme“ -> Abschnitt „Gestellte Wecker“. Zuerst stehen die Dinge,
+ * die man TUT (je ein runder Knopf), zuletzt die Liste dessen, was gestellt ist. Die Schichttypen
+ * sind Einrichtung und stehen seit #139 in den Einstellungen.
  *
  * Die Liste ist eine `Column` mit `key(datum)` statt einer `LazyColumn`: sie steht in einer
  * scrollenden Spalte (eine `LazyColumn` darin bekaeme unendliche Hoehe), und mehr als die Tage der
@@ -138,7 +148,9 @@ fun WeckerTabContent(
     onAnstiegSekundenChange: (Int) -> Unit,
     onAnstiegStartProzentChange: (Int) -> Unit,
     onProbeStart: () -> Unit,
-    onProbeStopp: () -> Unit
+    onProbeStopp: () -> Unit,
+    /** Der runde Knopf der Karte „Manueller Wecker“: dasselbe Blatt wie „Manueller Alarm“ der Übersicht. */
+    onManuellerWecker: () -> Unit
 ) {
     val zone = ZoneId.systemDefault()
     val skipLage = skipState.alsSkipLage()
@@ -250,53 +262,60 @@ fun WeckerTabContent(
             )
         }
 
-        Abschnittstitel("Gestellte Wecker")
-
-        if (tage.isEmpty()) {
-            Text(
-                leerzustandText(zustand, vorausschauTage),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            tage.forEach { tag ->
-                key(tag.datum) {
-                    TagKarte(
-                        tag = tag,
+        // Die Reihenfolge ist die Liste, nicht dieser Block: wer umsortiert, aendert WECKER_BEREICHE.
+        WECKER_BEREICHE.forEach { bereich ->
+            key(bereich) {
+                when (bereich) {
+                    WeckerBereich.MANUELLER_WECKER -> KopfKarte(
+                        bereich = bereich,
+                        bedienung = {
+                            RundKnopf(
+                                symbol = Icons.Filled.AlarmAdd,
+                                beschreibung = MANUELLER_WECKER_KNOPF,
+                                onClick = onManuellerWecker
+                            )
+                        }
+                    )
+                    WeckerBereich.DIENST_FAELLT_AUS -> KopfKarte(
+                        bereich = bereich,
+                        bedienung = {
+                            // Oeffnet den Zeitraum-Dialog ab heute; gesperrt wie jeder Knopf der
+                            // Karten, solange ein Vorgang laeuft (siehe `gesperrt`).
+                            RundKnopf(
+                                symbol = Icons.Filled.EventBusy,
+                                beschreibung = DIENST_FAELLT_AUS_KNOPF,
+                                onClick = { zeitraumBeginn = heute.toEpochDay() },
+                                enabled = !gesperrt
+                            )
+                        }
+                    )
+                    WeckerBereich.KLANG -> KlangKarte(
+                        snoozeMinutes = snoozeMinutes,
+                        wecktonAnstieg = wecktonAnstieg,
+                        probeZustand = probeZustand,
+                        onSnoozeMinutesChange = onSnoozeMinutesChange,
+                        onAnstiegAktivChange = onAnstiegAktivChange,
+                        onAnstiegSekundenChange = onAnstiegSekundenChange,
+                        onAnstiegStartProzentChange = onAnstiegStartProzentChange,
+                        onProbeStart = onProbeStart,
+                        onProbeStopp = onProbeStopp
+                    )
+                    WeckerBereich.AUTOMATISCHE_ALARME -> AutomatikKarte(
+                        shiftState = shiftState,
+                        masterPausePaused = masterPausePaused,
+                        onUpdateShiftConfig = onUpdateShiftConfig
+                    )
+                    WeckerBereich.GESTELLTE_WECKER -> GestellteWecker(
+                        tage = tage,
                         heute = heute,
                         aktionen = aktionen,
-                        onOeffnen = { offenerTag = tag.datum.toEpochDay() }
+                        zustand = zustand,
+                        vorausschauTage = vorausschauTage,
+                        onOeffnen = { offenerTag = it.toEpochDay() }
                     )
                 }
             }
         }
-
-        nichtWeckenHinweis(tage)?.let { satz ->
-            Text(
-                satz,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        TextButton(onClick = { zeitraumBeginn = heute.toEpochDay() }, enabled = !gesperrt) {
-            Text(ANDERER_TAG_KNOPF)
-        }
-
-        Abschnittstitel("Wie der Wecker klingt")
-        KlangKarte(
-            snoozeMinutes = snoozeMinutes,
-            wecktonAnstieg = wecktonAnstieg,
-            probeZustand = probeZustand,
-            onSnoozeMinutesChange = onSnoozeMinutesChange,
-            onAnstiegAktivChange = onAnstiegAktivChange,
-            onAnstiegSekundenChange = onAnstiegSekundenChange,
-            onAnstiegStartProzentChange = onAnstiegStartProzentChange,
-            onProbeStart = onProbeStart,
-            onProbeStopp = onProbeStopp
-        )
-
-        Abschnittstitel("Automatik")
-        AutomatikKarte(shiftState = shiftState, masterPausePaused = masterPausePaused, onUpdateShiftConfig = onUpdateShiftConfig)
     }
 
     offenerTag?.let { epochentag ->
@@ -360,26 +379,63 @@ private fun ZustandsHinweis(zustand: WeckerZustand, onHandlung: () -> Unit) {
     }
 }
 
-/** Der Schalter „Automatische Alarme“ allein - mit seinen beiden Sperrgruenden. */
+/**
+ * Der Abschnitt „Gestellte Wecker“: die Liste der Tage (Leerzustand sagt, WARUM sie leer ist) und
+ * darunter der Satz zu „Nicht wecken“, nur in dem Zustand, den er beschreibt.
+ */
+@Composable
+private fun GestellteWecker(
+    tage: List<WeckerTag>,
+    heute: LocalDate,
+    aktionen: TagesAktionen,
+    zustand: WeckerZustand?,
+    vorausschauTage: Int,
+    onOeffnen: (LocalDate) -> Unit
+) {
+    Abschnittstitel(WeckerBereich.GESTELLTE_WECKER.titel)
+
+    if (tage.isEmpty()) {
+        Text(
+            leerzustandText(zustand, vorausschauTage),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        tage.forEach { tag ->
+            key(tag.datum) {
+                TagKarte(
+                    tag = tag,
+                    heute = heute,
+                    aktionen = aktionen,
+                    onOeffnen = { onOeffnen(tag.datum) }
+                )
+            }
+        }
+    }
+
+    nichtWeckenHinweis(tage)?.let { satz ->
+        Text(
+            satz,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Die Karte „Automatische Alarme“: Titel, Untertitel „Wecker nach Dienstplan stellen“ und der
+ * Schalter rechts, darunter die Beschreibung - mit beiden Sperrgruenden.
+ */
 @Composable
 private fun AutomatikKarte(
     shiftState: ShiftUiState,
     masterPausePaused: Boolean,
     onUpdateShiftConfig: (ShiftConfig) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(SpacingConstants.PADDING_CARD)
-        ) {
-            SwitchRow(
-                title = "Automatische Alarme",
-                description = autoAlarmBeschreibung(masterPausePaused),
+    KopfKarte(
+        bereich = WeckerBereich.AUTOMATISCHE_ALARME,
+        bedienung = {
+            Switch(
                 checked = shiftState.currentShiftConfig?.autoAlarmEnabled ?: false,
                 onCheckedChange = { enabled ->
                     shiftState.currentShiftConfig?.let { config ->
@@ -391,9 +447,15 @@ private fun AutomatikKarte(
                 enabled = autoAlarmSchalterBedienbar(
                     shiftConfigGeladen = shiftState.currentShiftConfig != null,
                     masterPausePaused = masterPausePaused
-                ),
-                titleStyle = MaterialTheme.typography.titleMedium
+                )
             )
         }
+    ) {
+        Text(
+            autoAlarmBeschreibung(masterPausePaused),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = SpacingConstants.SPACING_SMALL)
+        )
     }
 }

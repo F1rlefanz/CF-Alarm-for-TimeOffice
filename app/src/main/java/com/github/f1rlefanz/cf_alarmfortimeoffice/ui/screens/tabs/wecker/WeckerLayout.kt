@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,8 +14,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -157,7 +161,92 @@ internal fun AuswahlRow(
     }
 }
 
-/** Abschnittsueberschrift ueber einer Karte ("Gestellte Wecker", "Wie der Wecker klingt"). */
+/**
+ * Der runde Knopf der Kopfkarten (Prototyp `fab-klein`): 48 dp, Akzentfarbe des Themes (hell
+ * #E2001A, dunkel die aufgehellte Variante), Symbol in `onPrimary`. Gesperrt zeigt ihn die
+ * Standardfarbe von `FilledIconButton` blass.
+ *
+ * [beschreibung] ist die einzige Beschriftung: ein Symbol allein sagt nicht, WAS es tut.
+ */
+@Composable
+internal fun RundKnopf(
+    symbol: ImageVector,
+    beschreibung: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    FilledIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(KOPF_KNOPF_GROESSE)
+    ) {
+        Icon(symbol, contentDescription = beschreibung)
+    }
+}
+
+/** 48 dp: zugleich die Touch-Mindestgroesse, der Knopf braucht keinen Aufschlag. */
+private val KOPF_KNOPF_GROESSE = 48.dp
+
+/**
+ * Kopf einer Karte: Titel und Untertitel links, EIN Bedienelement rechts (runder Knopf oder Schalter).
+ *
+ * Bewusst NICHT [InhaltUndBedienung]: das stellt unter [UNTEREINANDER_UNTER] untereinander, und die
+ * Kartenzeile ist bei 320 dp nur 256 dp breit. Ein 48-dp-Knopf bleibt aber auch dort rechts neben
+ * dem Text (Betreuer-Entscheidung #284) - der Text bekommt den Rest und bricht zwischen Woertern.
+ */
+@Composable
+internal fun KopfZeile(
+    titel: String,
+    untertitel: String?,
+    bedienung: @Composable () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_MEDIUM),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                titel,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() }
+            )
+            if (untertitel != null) {
+                Text(
+                    untertitel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        bedienung()
+    }
+}
+
+/** Die Karte eines [WeckerBereich]s: Kopf (Titel, Untertitel, Bedienelement) und darunter [inhalt]. */
+@Composable
+internal fun KopfKarte(
+    bereich: WeckerBereich,
+    bedienung: @Composable () -> Unit,
+    inhalt: @Composable ColumnScope.() -> Unit = {}
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(SpacingConstants.PADDING_CARD)
+        ) {
+            KopfZeile(titel = bereich.titel, untertitel = bereich.untertitel, bedienung = bedienung)
+            inhalt()
+        }
+    }
+}
+
+/** Abschnittsueberschrift ueber der Liste ("Gestellte Wecker"). */
 @Composable
 internal fun Abschnittstitel(text: String) {
     Text(

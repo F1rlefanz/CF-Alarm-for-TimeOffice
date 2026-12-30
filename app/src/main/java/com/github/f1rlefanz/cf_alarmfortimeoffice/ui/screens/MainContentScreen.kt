@@ -382,7 +382,9 @@ fun MainContentScreen(
                         onAnstiegSekundenChange = alarmViewModel::setAnstiegSekunden,
                         onAnstiegStartProzentChange = alarmViewModel::setAnstiegStartProzent,
                         onProbeStart = alarmViewModel::probehoerenStarten,
-                        onProbeStopp = alarmViewModel::probehoerenStoppen
+                        onProbeStopp = alarmViewModel::probehoerenStoppen,
+                        // Dasselbe Blatt wie der Knopf der Uebersicht (der bleibt bis Etappe 7).
+                        onManuellerWecker = { showManualAlarmSheet = true }
                     )
                 }
                 MainTab.STATUS -> {
@@ -428,7 +430,8 @@ fun MainContentScreen(
     // Onboarding-Gates, damit es die Einrichtung nicht unterbricht.
     NeuigkeitenNachUpdate()
 
-    // Bottom-Sheet fuer den manuellen Alarm (per FAB im Home-Tab geoeffnet).
+    // Bottom-Sheet fuer den manuellen Alarm (per FAB im Home-Tab bzw. per Karte „Manueller Wecker“
+    // im Bereich Wecker geoeffnet).
     if (showManualAlarmSheet) {
         ModalBottomSheet(
             onDismissRequest = { showManualAlarmSheet = false },

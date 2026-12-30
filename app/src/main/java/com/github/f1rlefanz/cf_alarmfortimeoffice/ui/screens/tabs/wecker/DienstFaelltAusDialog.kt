@@ -460,7 +460,12 @@ private fun TagesZelleAnsicht(zelle: TagesZelle, modifier: Modifier, onTipp: () 
                 style = MaterialTheme.typography.labelSmall,
                 color = codeFarbe,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                // Beginn und Ende sind rund (22 dp): auf Hoehe der Code-Zeile ist die Form schmaler als
+                // die Zelle, die aeusseren Buchstaben eines langen Codes („IMCZ“ bei 320 dp und Schrift
+                // 1,3) beruehrten sonst die Rundung. Der Abstand laesst „…“ greifen, bevor die Form
+                // abschneidet; ein Code von normaler Laenge („IMCF“ bei 320 dp) passt weiter ganz.
+                modifier = if (zelle.lage == ZellenLage.BEGINN_ODER_ENDE) Modifier.padding(horizontal = 3.dp) else Modifier
             )
         }
     }

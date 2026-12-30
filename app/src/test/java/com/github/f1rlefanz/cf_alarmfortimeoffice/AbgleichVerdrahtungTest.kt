@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -111,12 +112,54 @@ class AbgleichVerdrahtungTest {
         assertTrue(pruefung.contains("calendarViewModel.aktualisiereBeiRueckkehr()"))
     }
 
+    /**
+     * BEWUSST ANGEPASST (#275): bis dahin hielt dieser Test die Quellzeile
+     * `if (geoeffnet) TimeOfficeNachfassAbgleich.plane(context)` im Knopf-Handler fest. Der Handler
+     * ruft jetzt die gemeinsame Funktion `oeffneUndPlane(context)` (dieselbe wie die Trampolin-
+     * Activity der Rufdienst-Erinnerung); die Reihenfolge "erst oeffnen, dann planen" steckt
+     * dort. Das VERHALTEN bleibt gleich - die Reihenfolge selbst belegt
+     * `TimeOfficeNachfassAbgleichTest` (Naehte), hier steht nur die Verdrahtung.
+     */
     @Test
-    fun `der Knopf TimeOffice oeffnen plant die Abgleiche erst nach dem Oeffnen`() {
+    fun `der Knopf TimeOffice oeffnen ruft die gemeinsame Funktion statt selbst zu oeffnen und zu planen`() {
         val karte = quelltext("ui/screens/tabs/StatusPermissionCards.kt")
-        val knopf = karte.substringAfter("val geoeffnet = try {", "").substringBefore("Text(TIMEOFFICE_OEFFNEN)")
+        val knopf = karte.substringAfter("if (startIntent != null) {", "").substringBefore("Text(TIMEOFFICE_OEFFNEN)")
         assertTrue("Knopf-Handler nicht gefunden", knopf.isNotEmpty())
-        assertTrue(knopf.contains("context.startActivity(startIntent)"))
-        assertTrue(knopf.contains("if (geoeffnet) TimeOfficeNachfassAbgleich.plane(context)"))
+        assertTrue(
+            "Der Knopf muss die gemeinsame Funktion rufen - sonst nimmt er die Erinnerung nicht weg",
+            knopf.contains("TimeOfficeNachfassAbgleich.oeffneUndPlane(context)")
+        )
+        val handler = aufrufzeilen(knopf, Regex("""startActivity|\.plane\("""))
+        assertTrue(
+            "Der Handler startet TimeOffice oder plant selbst - das gehoert in oeffneUndPlane: $handler",
+            handler.isEmpty()
+        )
+    }
+
+    @Test
+    fun `oeffneUndPlane oeffnet ueber den Helfer, plant erst danach und nimmt mit cancel weg - nicht mit zieheZurueck`() {
+        // Windows checkt CRLF aus, in Git liegt LF - der Suchtext unten enthaelt "\n".
+        val quelle = quelltext("service/TimeOfficeNachfassAbgleich.kt").replace("\r\n", "\n")
+        val oeffentlich = quelle.substringAfter("fun oeffneUndPlane(context: Context): Boolean", "")
+            .substringBefore("/**")
+        assertTrue("oeffneUndPlane(context) nicht gefunden", oeffentlich.isNotEmpty())
+        assertTrue(oeffentlich.contains("TimeOfficeHealthHelper.createLaunchIntent(context)"))
+        assertTrue(oeffentlich.contains("plane = { plane(context) }"))
+        assertTrue(
+            "Wegnehmen ueber nimmWeg (cancel) - zieheZurueck loeschte den Merker, und der naechste " +
+                "Stundenlauf zeigte die Erinnerung wieder",
+            oeffentlich.contains("nimmErinnerungWeg = { RufVortagErinnerung.nimmWeg(context) }")
+        )
+        assertFalse(oeffentlich.contains("zieheZurueck"))
+
+        // Die Reihenfolge im Rumpf der Naht: oeffnen, DANN planen, DANN wegnehmen.
+        val rumpf = quelle.substringAfter("nimmErinnerungWeg: () -> Unit\n    ): Boolean {", "")
+            .substringBefore("\n    }\n")
+        val code = aufrufzeilen(rumpf, Regex("""oeffne\(\)|plane\(\)|nimmErinnerungWeg\(\)""")).joinToString("\n")
+        assertTrue(
+            "Reihenfolge oeffne -> plane -> nimmErinnerungWeg verloren: $code",
+            code.indexOf("oeffne()") in 0 until code.indexOf("plane()") &&
+                code.indexOf("plane()") < code.indexOf("nimmErinnerungWeg()")
+        )
     }
 }

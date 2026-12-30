@@ -6,6 +6,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KalenderVorausschauPrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.SyncHorizonStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.calendar.PendingDeselectionCleanupStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimmerModellMigration
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.RufVortagErinnerung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.RufbereitschaftAbfrage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
@@ -167,6 +168,10 @@ object ConfigBackupFilter {
         "last_success_timestamp",
         // Naechste geplante Rufbereitschafts-Abfrage - ein AlarmManager-Slot DIESES Geraets.
         RufbereitschaftAbfrage.KEY_NAECHSTE_ABFRAGE_NAME,
+        // Fuer welche Ruf-Spanne die Erinnerung am Vorabend schon gezeigt wurde (#274) - ein
+        // "schon gemeldet"-Merker DIESES Geraets: importiert, verschwiege er die Erinnerung auf
+        // dem neuen Geraet fuer genau diese Spanne.
+        RufVortagErinnerung.KEY_GEZEIGT_NAME,
         // Was der Overlay-Dienst gerade rendert
         "dim_overlay_on",
         "dim_render_strength",

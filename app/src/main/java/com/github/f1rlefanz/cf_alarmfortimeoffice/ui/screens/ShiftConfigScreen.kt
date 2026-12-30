@@ -160,6 +160,9 @@ internal object ShiftConfigTexte {
 
     /** contentDescription des Symbols an einer Zeile mit stummem Wecker. */
     const val STUMM_SYMBOL = "Stummer Wecker – kein Ton, keine Vibration, kein Vollbild"
+
+    /** contentDescription des Symbols an einer Rufbereitschafts-Zeile. */
+    const val RUF_SYMBOL = "Rufbereitschaft – Kalender wird ab 18 Uhr am Vortag stündlich abgefragt"
 }
 
 /**
@@ -958,7 +961,7 @@ private fun StatusZeile(definition: ShiftDefinition) {
             Spacer(modifier = Modifier.width(SpacingConstants.SPACING_SMALL))
             Icon(
                 Icons.Default.PhoneInTalk,
-                contentDescription = "Rufbereitschaft - Kalender wird an diesen Tagen stündlich abgefragt",
+                contentDescription = ShiftConfigTexte.RUF_SYMBOL,
                 modifier = Modifier.size(SpacingConstants.ICON_SIZE_SMALL),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )

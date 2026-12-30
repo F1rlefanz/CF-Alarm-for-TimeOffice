@@ -117,6 +117,19 @@
             android:directBootAware="true"
             android:lockTaskMode="if_whitelisted" />
 
+        <!-- Trampolin der Rufdienst-Erinnerung (#275): Tippen und Knopf "TimeOffice öffnen" starten
+             sie, sie oeffnet TimeOffice und beendet sich sofort - ohne Oberflaeche. Kein Receiver-
+             oder Service-Trampolin: Android 12+ blockiert dort startActivity. Framework-Theme, keine
+             eigene Ressource; KEIN screenOrientation (transluzent plus feste Ausrichtung stuerzt auf
+             API 26 ab). Nicht directBootAware: die Erinnerung gibt es erst nach der Entsperrung. -->
+        <activity
+            android:name=".TimeOfficeOeffnenActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
 
         <receiver
             android:name=".AlarmReceiver"

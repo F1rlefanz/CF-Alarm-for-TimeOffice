@@ -1019,9 +1019,20 @@ internal const val NAECHSTER_REGELMAESSIGER_ABGLEICH = "Nächster regelmäßiger
  * weil der Vorab-Abgleich ein WorkManager-Auftrag mit Netz-Bedingung ist, kein exakter Alarm.
  */
 internal val ABGLEICH_RHYTHMUS_TEXT: String =
-    "CF-Alarm sieht alle 6 Stunden im Hintergrund nach, an Rufbereitschafts-Tagen stündlich, " +
+    "CF-Alarm sieht alle 6 Stunden im Hintergrund nach, an Rufbereitschafts-Tagen und ab 18 Uhr am Vortag stündlich, " +
         "etwa 3 Stunden vor jedem Wecker und wenn du die App öffnest und der letzte Blick in den " +
         "Kalender länger als ${RUECKKEHR_FRISCH_MS / 60_000} Minuten her ist."
+
+/**
+ * Der Satz unter „Rufbereitschaft: nächste Kalender-Abfrage …“ in der Karte „Hintergrunddienst“
+ * (#276, SPEC E13). Die Abfrage beginnt 18:00 am Vortag ([RufbereitschaftAbfrage]-Vortagsraster, #272),
+ * die Erinnerung kommt mit diesem ersten Tick ([RufVortagErinnerung], #274) - „Solange sie läuft“
+ * allein stimmte seit #272 nicht mehr. Ein Test (`RufVortagTexteTest`) haelt die Zeitangaben fest.
+ */
+internal val RUF_ABFRAGE_HINTERGRUND_TEXT: String =
+    "Ab 18 Uhr am Vortag einer Rufbereitschaft und solange sie läuft, wird stündlich nachgesehen, " +
+        "ob TimeOffice einen Dienst nachgetragen hat. Um 18 Uhr erinnert dich CF-Alarm daran, " +
+        "TimeOffice kurz zu öffnen."
 
 /**
  * @param masterPausePaused KEIN Default (Anzeigepfad, Skill cfalarm-ui-und-navigation): waehrend
@@ -1155,6 +1166,8 @@ private fun LastSyncCard(calendarViewModel: CalendarViewModel, masterPausePaused
                 // Die stuendliche Rufbereitschafts-Abfrage braucht eine Oberflaeche: hier steht,
                 // DASS sie laeuft und wann sie das naechste Mal nachsieht. Ohne diese Zeile waere
                 // "Rufbereitschaft" am Schichttyp ein Schalter, dessen Wirkung niemand ablesen kann.
+                // Sie laeuft ab 18:00 am Vortag (VORTAG_AB, #272) und erinnert dann an TimeOffice
+                // (RufVortagErinnerung, #274) - der Satz darunter nennt beides.
                 if (naechsteRufbereitschaftsAbfrage > 0L) {
                     Spacer(Modifier.height(SpacingConstants.SPACING_SMALL))
                     Text(
@@ -1163,7 +1176,7 @@ private fun LastSyncCard(calendarViewModel: CalendarViewModel, masterPausePaused
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        "Solange eine Rufbereitschaft läuft, wird stündlich nachgesehen, ob TimeOffice einen Dienst nachgetragen hat.",
+                        RUF_ABFRAGE_HINTERGRUND_TEXT,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1171,7 +1184,8 @@ private fun LastSyncCard(calendarViewModel: CalendarViewModel, masterPausePaused
                 // Der Rhythmus in EINEM Satz, weil die Frage "wann sieht die App eigentlich nach?"
                 // sonst nur aus vier verstreuten Mechanismen zu erschliessen ist. Jede Angabe hat
                 // ihre Quelle: 6 h = WartungsKettenPlanung.INTERVALL_STUNDEN (geladen wird seit
-                // 1.48.0 bei jedem Lauf), stuendlich = RufbereitschaftAbfrage.INTERVALL_MS, 3 h =
+                // 1.48.0 bei jedem Lauf), stuendlich = RufbereitschaftAbfrage.INTERVALL_MS (an
+                // Rufbereitschafts-Tagen und ab VORTAG_AB = 18:00 am Vortag, #272), 3 h =
                 // CalendarPreAlarmRefreshScheduler (die naechsten Wecker, Netz vorausgesetzt; nach
                 // jedem Sync neu geplant, auch im Vordergrund), Oeffnen = CalendarViewModel beim
                 // Zurueckkehren (RUECKKEHR_FRISCH_MS seit dem letzten Abruf). Waehrend

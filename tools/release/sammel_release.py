@@ -6,8 +6,8 @@
 Seit dem 01.09.2026 laedt `.github/workflows/veroeffentlichen.yml` jede Version in den internen
 Play-Track - ausgeloest von einem erhoehten `versionCode` in `app/build.gradle.kts`. Dependabot
 fasst diese Datei aber NIE an (am 02.09.2026 ueber die ganze Historie geprueft: kein einziger
-`chore(deps)`-Commit hat sie beruehrt). Seine Aenderungen landen also in `main` und erreichen die
-Tester erst, wenn ein Mensch das naechste Mal eine Version baut - unter Umstaenden Wochen spaeter.
+`chore(deps)`-Commit hat sie beruehrt). Seine Aenderungen landen also in `main` und erreichen das
+Handy erst, wenn ein Mensch das naechste Mal eine Version baut - unter Umstaenden Wochen spaeter.
 
 Dieses Werkzeug schliesst die Luecke: es erkennt Wartungs-Commits, die noch niemand ausgeliefert
 hat, und schreibt dafuer einen Patch-Bump samt Changelog-Eintrag fort.
@@ -52,8 +52,8 @@ MERGE_MUSTER = re.compile(
 )
 
 # Pfade, die eine gebaute APK NICHT veraendern koennen. Ein Commit, der ausschliesslich hier
-# arbeitet, braucht keine neue Version - er wuerde ein bit-gleiches Artefakt ausliefern und den
-# Testern eine Aktualisierung zumuten, hinter der nichts steht.
+# arbeitet, braucht keine neue Version - er wuerde ein bit-gleiches Artefakt ausliefern und eine
+# Aktualisierung zumuten, hinter der nichts steht.
 #
 # BEWUSST NICHT dabei: `gradle/libs.versions.toml`, `gradle.properties`, `settings.gradle.kts`.
 # Die sehen nach Bauwerk aus, bestimmen aber, WAS in der APK landet - dort arbeitet Dependabot.
@@ -232,7 +232,7 @@ def ermitteln() -> tuple[bool, list[tuple[str, str]], str]:
 
     # Erst die Frage "aendert das ueberhaupt die App?", dann "ist es Wartung?". Anders herum
     # loeste jeder Commit an der CI oder an der Dokumentation eine Version aus, die eine
-    # bit-gleiche APK ausliefert - eine Aktualisierung, hinter der fuer den Tester nichts steht.
+    # bit-gleiche APK ausliefert - eine Aktualisierung, hinter der nichts steht.
     commits = [(h, b) for h, b in alle if beruehrt_die_app(_dateien_von(h))]
     if not commits:
         return False, [], (

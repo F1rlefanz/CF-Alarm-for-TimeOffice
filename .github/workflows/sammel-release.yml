@@ -4,7 +4,7 @@
 # `veroeffentlichen.yml` laedt eine Version in den internen Play-Track, sobald der `versionCode`
 # in `app/build.gradle.kts` steigt. Dependabot fasst diese Datei aber NIE an - am 02.09.2026
 # ueber die ganze Historie geprueft, kein einziger `chore(deps)`-Commit hat sie beruehrt. Seine
-# Arbeit landete damit in `main` und erreichte die Tester erst, wenn zufaellig ein Mensch eine
+# Arbeit landete damit in `main` und erreichte das Handy erst, wenn zufaellig ein Mensch eine
 # Version baute.
 #
 # DIE GRENZE, UND SIE IST DER KERN
@@ -14,7 +14,7 @@
 # `tools/release/sammel_release.py`; dort steht sie ausfuehrlich und ist mit 18 Tests belegt.
 #
 # WARUM EIN RAUCHTEST DAVOR STEHT
-# Unbeaufsichtigt an echte Tester einer WECKER-App auszuliefern, ist nur zu verantworten, wenn
+# Unbeaufsichtigt eine WECKER-App auszuliefern, ist nur zu verantworten, wenn
 # vorher jemand nachgesehen hat, dass die App ueberhaupt startet. Genau das konnte bisher
 # NIEMAND: `ci.yml` baut, testet und lintet - aber fuehrt die App nie aus. Und genau dieser
 # blinde Fleck hat am 05.08.2026 zugeschlagen (Absturz beim Start durch eine Property nach
@@ -93,7 +93,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v6.4.1
+      - uses: gradle/actions/setup-gradle@v6.5.0
         with:
           cache-read-only: true
 

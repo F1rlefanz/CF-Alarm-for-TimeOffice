@@ -156,7 +156,7 @@ jobs:
           java-version: '17'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6.4.1
+        uses: gradle/actions/setup-gradle@v6.5.0
         with:
           validate-wrappers: true
           cache-read-only: true
@@ -260,7 +260,7 @@ jobs:
           retention-days: 30
 
       # DIE MAPPING-DATEI IST SEIT ISSUE #54 TRAGEND: R8 benennt den App-Code um, und ein
-      # Absturzprotokoll eines Testers (last_crash.txt, "Logs senden") zeigt nur noch
+      # Absturzprotokoll vom Handy (last_crash.txt, "Logs senden") zeigt nur noch
       # `a.b.c(SourceFile:412)`. Zurueckuebersetzt wird mit der mapping.txt GENAU DIESES Builds -
       # zuordnen laesst sie sich ueber die Zeile "Version: <name> (<code>)" im Protokoll, die
       # dem Artefaktnamen unten entspricht. Befehl (R8 steckt im AGP-builder-JAR im Gradle-Cache):

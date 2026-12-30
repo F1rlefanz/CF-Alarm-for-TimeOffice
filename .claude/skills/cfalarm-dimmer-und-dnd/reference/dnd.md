@@ -174,13 +174,30 @@
   gleichzeitig aktive fremde Regel erlaubt. **"Koppeln mit Schlafenszeit" bewusst NICHT gebaut
   (29.07.2026, AOSP-Quellcode-verifiziert, geräteunabhängig):** Apps können laut Android-API nur
   EIGENE `AutomaticZenRule`s lesen/steuern (`getAutomaticZenRules()` ist auf das aufrufende Package
-  beschränkt) — ein fremder/System-Modus kann weder ausgelesen noch direkt geschaltet werden. Auch
-  ein systemweiter Theme-Wechsel (das eigentlich interessante an Schlafenszeit, da Dimmen bereits
-  über den Schicht-Dimmer gelöst ist) ist unerreichbar: `UiModeManager.setNightMode()` verlangt
+  beschränkt) — ein fremder/System-Modus kann weder ausgelesen noch direkt geschaltet werden. Nicht
+  erneut aufrollen ohne neuen Anlass.
+- **Systemweites dunkles Design: über `UiModeManager` gesperrt, über eine eigene Zen-Regel
+  vorgesehen (28.12.2026, #278; noch nicht gebaut).** `UiModeManager.setNightMode()` verlangt
   `android.permission.MODIFY_DAY_NIGHT_MODE` (`protectionLevel="signature|privileged|role"`, dazu
-  `@hide` — nicht mal Teil des öffentlichen SDK, siehe `core/res/AndroidManifest.xml` im
-  AOSP-Quellcode). `setApplicationNightMode()` (die einzige App-erreichbare Variante) wirkt
-  nachweislich nur auf die eigene App. Nicht erneut aufrollen ohne neuen Anlass.
+  `@hide`, siehe `core/res/AndroidManifest.xml` im AOSP-Quellcode), und `setApplicationNightMode()`
+  wirkt nur auf die eigene App. Daraus stand hier bis zum 28.12.2026, der Theme-Wechsel sei
+  „unerreichbar" — das übersah `ZenDeviceEffects.setShouldUseNightMode(true)` an einer
+  `AutomaticZenRule` (öffentlich ab API 35, nur der „Nicht stören"-Zugriff nötig). Im AOSP-Quellcode
+  gelesen (Entwicklungsstand), **nicht** mit einer App-Regel am Gerät gemessen:
+  - Der Wechsel kommt sofort nur bei Nutzeraktion, Bildschirm aus oder Sperre, sonst beim nächsten
+    Bildschirm-Aus (`DefaultDeviceEffectsApplier.updateOrScheduleNightMode`). Am Gerät gesehen ist
+    das nur für den EINGEBAUTEN Zeitplan des dunklen Designs: Startzeit erreicht, Bildschirm an, es
+    blieb hell.
+  - Mit `INTERRUPTION_FILTER_ALL` geht die Regel nicht in die gemeinsame Policy ein, schaltet also
+    nichts stumm. Die Effekte aller aktiven Regeln werden dagegen vereinigt
+    (`ZenModeHelper.updateAndApplyConsolidatedPolicyAndDeviceEffects`).
+  - Deshalb eine ZWEITE Regel, nicht der Effekt an der DND-Regel: deren Fenster sind andere (auch
+    während des Kalendereintrags, ohne den Weckzeit-Nachlauf).
+  - Endet das Fenster zur Weckzeit, baut der Designwechsel `AlarmFullScreenActivity` neu auf — vor
+    dem Einbau am Gerät prüfen.
+
+  Nachtlicht und „Extra dunkel" sind dagegen verworfen: `WRITE_SECURE_SETTINGS` gibt es nur per ADB,
+  der Dimmer kann beides selbst, und die gesetzte Einstellung überlebte den Prozess.
 - **Eigener Request-Code `REQ_DND_TICK = 7712`**, eigene rollierende Exact-Alarm-Kette
   (`DndScheduleReceiver`) — bewusst NICHT mit dem Dimmer-Tick (`REQ_TICK = 7710`,
   `DimScheduleUseCase`) oder der 6h-Wartung (Code 0) zusammengelegt. Zwei fachlich unabhängige

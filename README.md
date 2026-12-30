@@ -5,7 +5,7 @@
 <img src="docs/assets/img/icon-192.png" alt="CF-Alarm-Logo" width="96" height="96">
 
 ![Android](https://img.shields.io/badge/Android-8.0+-green?style=for-the-badge&logo=android)
-![Status](https://img.shields.io/badge/Status-Test-orange?style=for-the-badge)
+![Status](https://img.shields.io/badge/Status-privat-lightgrey?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)
 
 **Wecker aus dem Dienstplan: CF-Alarm erkennt deine Schichten im Google Kalender und stellt die passenden Wecker – mit Schicht-Dimmer, „Nicht stören“-Automatik und Philips Hue.**
@@ -82,13 +82,9 @@ Die App hat sechs Bereiche, erreichbar über das Menü: **Übersicht**, **Wecker
 - Ein **Google-Konto** mit einem Kalender, in dem die Dienste als Termine stehen
 - Optional eine **Philips Hue Bridge** im selben WLAN
 
-## Am Test teilnehmen
+## Status
 
-Die App ist noch nicht öffentlich im Play Store; sie geht über einen Testzugang an eine kleine Gruppe, derzeit vor allem Kolleginnen und Kollegen aus der Pflege. Entwickelt wird sie von einer Einzelperson in der Freizeit.
-
-1. Kurze Nachricht an **cfischer@csj.de** oder über GitHub ([@F1rlefanz](https://github.com/F1rlefanz)).
-2. Über den Link, den du bekommst, die App bei Google Play installieren.
-3. Der [Anleitung](https://cf-alarm.duckdns.org/advanced-setup.html) folgen: anmelden, Kalender wählen, Hintergrund freigeben, Kürzel zuordnen.
+Ein privates Freizeitprojekt: Die App wird für den eigenen Schichtdienst des Entwicklers gebaut und genutzt. Sie ist nicht öffentlich im Play Store, und Testplätze werden nicht vergeben. Der Quellcode ist offen und darf unter der MIT-Lizenz selbst gebaut und angepasst werden; Support gibt es dafür nicht.
 
 **Problem melden:** In der App unter **System-Status** → Karte „Debug-Informationen“ → **„Logs an Entwickler senden“**. Es öffnet sich der Teilen-Dialog, vorausgefüllt als E-Mail; angehängt werden die Protokolle der letzten Tage.
 
@@ -109,12 +105,10 @@ Kotlin, Jetpack Compose (Material 3), MVVM mit Hilt. Hintergrundarbeit über Ala
 ./gradlew assembleRelease      # Release-Build (braucht Netzzugang)
 ```
 
-Wer beitragen möchte, meldet sich am einfachsten direkt beim Entwickler oder legt ein Issue an.
-
 ## Lizenz
 
 MIT License – siehe [LICENSE](LICENSE).
 
 ## Credits
 
-Entwickelt von [F1rlefanz](https://github.com/F1rlefanz) für Kolleginnen und Kollegen im Schichtdienst – gebaut mit Android Studio, unterstützt durch Claude und Gemini als Entwicklungswerkzeuge.
+Entwickelt von [F1rlefanz](https://github.com/F1rlefanz) für den eigenen Schichtdienst – gebaut mit Android Studio, unterstützt durch Claude und Gemini als Entwicklungswerkzeuge.

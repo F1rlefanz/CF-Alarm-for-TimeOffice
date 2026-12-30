@@ -247,22 +247,6 @@ internal fun KopfKarte(
 }
 
 /**
- * Gedaempfte Abschnittsueberschrift (kleiner Zwischentitel). Gemeinsam genutzt, u. a. vom
- * `EinordnenDialog` - deshalb hier unveraendert; die Liste „Gestellte Wecker“ nimmt [ListenUeberschrift].
- */
-@Composable
-internal fun Abschnittstitel(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .padding(top = SpacingConstants.SPACING_SMALL)
-            .semantics { heading() }
-    )
-}
-
-/**
  * Ueberschrift des Abschnitts „Gestellte Wecker“ unter den Kopfkarten. Wie `.abschnitt` im Prototyp:
  * 16 px, Staerke 800, Textfarbe - ein Abschnitt, kein Untertitel, deshalb nicht gedaempft.
  */

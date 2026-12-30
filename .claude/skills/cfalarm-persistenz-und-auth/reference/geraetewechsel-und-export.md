@@ -17,6 +17,7 @@
 - Der Schluessel-Filter sagt nichts ueber den WERT (Bereichspruefung, plus Klemme im Lesepfad)
 - Unlesbare Regelwerke werden beim Import BENANNT abgelehnt
 - `ShiftConfig.withCodeAssignedTo()` macht DREI Dinge zusammen
+- Merker der Rufdienst-Erinnerung (1.61.0)
 
 ---
 
@@ -197,3 +198,13 @@
 - **Lücke im Inventurtest:** `Pruefrunde6BackupSchluesselInventurTest` findet nur Schlüssel als
   Text-Literal; über `const` deklarierte rutschen durch. Bei neuen Schlüsseln die Entscheidung
   trotzdem treffen.
+
+## Merker der Rufdienst-Erinnerung (1.61.0)
+
+- **`ruf_vortag_erinnerung_gezeigt` ist ein „schon gemeldet“-Merker und steht in `ConfigBackupFilter`
+  (Export und Import). Den zweiten Weg (Auto-Backup/Gerätetransfer) schließt bewusst KEIN Eintrag in
+  `DeviceLocalFlagsGuard`, wie bei `rufbereitschaft_naechste_abfrage`: der Merker löscht sich selbst,
+  sobald kein Fenster mehr fällig ist, und kann höchstens die Erinnerung für die eine Spanne
+  unterdrücken, deren Vorabend-Fenster während der Übertragung offen war.** Hergang: #274, Festlegung
+  des Betreuers „wie `rufbereitschaft_naechste_abfrage`“; `DeviceLocalFlagsGuard` lag außerhalb des
+  Pakets. (#274)

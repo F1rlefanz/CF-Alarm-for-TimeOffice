@@ -13,6 +13,7 @@
 - Der Bewerter
 - Die Abnahme als Skript
 - Etappe 3: Dimm-Karten, „Nicht stören", Dimm-Dienst
+- Aus Umbau Etappe 4 und 5
 
 ## `pruefe_texte.py` richtig füttern
 
@@ -140,3 +141,67 @@ BESTANDEN"), und ein Folgelauf musste die Abnahme neu fahren, weil das Issue die
   danach weiter auf „Nicht erlaubt"). Das Overlay ab API 34 über `dumpsys SurfaceFlinger --list`
   belegen: die hängende Ebene sind die Zeilen `CFAlarmDimLayer` mit `parentId=` (vorher 0, an 2,
   abgehängt 1). Ein Fenster `TYPE_ACCESSIBILITY_OVERLAY` gibt es dort nicht.
+
+## Aus Umbau Etappe 4 und 5
+
+- **Einen Store-Zustand, den die Oberfläche nicht anlegen kann, stellt man am schnellsten mit einem
+  LÄNGENGLEICHEN Byte-Tausch in der gesicherten `preferences_pb` her** (`"lichtStufe":1` → `0`, erstes
+  `[` der Regel-Liste → `X` für undekodierbares JSON): die Protobuf-Längen bleiben gültig, der
+  `corruptionHandler` greift nicht, und es braucht keinen Encoder. Zurück immer aus der Sicherung, nie
+  durch Rücktausch. Hergang: In #248 so den reinen Licht-Fehler erzwungen. Zwei Fallen dabei:
+  `MSYS_NO_PATHCONV=1` lässt `adb install` an einem `/c/…`-Pfad scheitern (`cygpath -w`), und für einen
+  gesperrten Prozessstart den Prozess mit `am kill` statt `am force-stop` beenden (sonst `stopped=true`,
+  kein Boot-Broadcast). (#248)
+- **Der Titel einer Schalterzeile (etwa „Stummer Wecker“) legt den Schalter beim Tippen nicht um. Den
+  Schalter über `checkable="true"` in der Höhe der Zeile suchen, antippen und danach `checked` lesen.**
+  Hergang: Im ersten Lauf von #251 lief die Textprüfung mit ausgeschaltetem Schalter und war damit kein
+  Beleg für „Stummer Wecker an“. Bei 320 dp und Schrift 1,3 ist die Seite in Pixeln deutlich länger; ein
+  Scroll-Helfer mit 12 Schritten à 500 px erreichte die Karte „Wecker“ nicht. (#251)
+- **Ein Abnahmeskript über mehrere Zustände läuft im HINTERGRUND oder mit `timeout: 600000` (und `python
+  -u`): der 120-s-Standard bricht es ab (Exit 124), und ein abgeschossener Prozess setzt den
+  Gerätezustand nicht zurück. Die App startet es mit `am force-stop` plus `am start … -f 0x10008000`
+  (neuer, geleerter Task) und wartet dann auf „Navigation öffnen“. Ein Hilfsmodul braucht den
+  `__main__`-Wächter. `pruefe_texte.py` läuft einmal bei Standarddichte; 320 dp und Dunkelmodus belegen
+  Screenshot und Dump.** Hergang: Lauf 1 von #253 verlor an genau diesen Punkten rund 35 Turns und
+  endete an der Turn-Grenze: ohne geleerten Task zeigte die App kurz die alte Seite, und das importierte
+  Hilfsskript lief beim Import mit. Lauf 2 fuhr die ganze Abnahme mit einem Hintergrund-Aufruf. (#253)
+- **Einen Zustand „Bridge eingerichtet“ ohne Bridge stellt man her, indem man bei angehaltener App an
+  `hue_settings.preferences_pb` zwei Map-Einträge anhängt (`hue_bridge_ip` = 192.0.2.1, nicht
+  erreichbar, `hue_username`); vorher sichern, danach die Sicherung zurückkopieren und den Gleichstand
+  vergleichen. Ein Textanker zum Scrollen muss EXAKT sein, wenn er als Teilstring in einem Hinweis
+  weiter oben steht („Wecker an diesem Tag“). Ein Hilfsskript, das ein anderes importiert, braucht den
+  `__main__`-Wächter.** Hergang: In #254 stoppte der Scroll am Hinweis „… schaltest du „Wecker an diesem
+  Tag“ aus“, und ein Import führte einen Ablauf samt Tipps ein zweites Mal aus. (#254)
+- **Den Zustand „Bridge verbunden“ stellt man ohne echte Bridge mit einer HTTPS-Attrappe auf dem PC her:
+  V1-Antworten (`/config` mit `bridgeid`, `/lights`, `/groups`, `/scenes`) auf 127.0.0.1:443 mit einem
+  selbstsignierten RSA-2048-Zertifikat, im angehaltenen Emulator `hue_bridge_ip` = 10.0.2.2 und
+  `hue_username` an `hue_settings.preferences_pb` angehängt. Vorher auch `shift_prefs.preferences_pb`
+  sichern (der Ziel-Abgleich schreibt dorthin), danach beide zurückspielen und vergleichen. `adb
+  exec-in` wartet nicht auf das Ende des Schreibens: Rücklesen in einer Schleife. Nach `wm density`
+  einige Sekunden warten und prüfen, ob die Schublade wirklich offen ist.** Hergang: In #255 so alle
+  verbundenen Zustände geprüft (auch ohne Regeln: `licht.regeln` im gesicherten Store leeren); die
+  Attrappe bekam nur GET-Anfragen, keine echte Lampe war beteiligt. (#255)
+- **Dass eine Karte auf der Typ-Seite FEHLT, belegt man mit Texten, die nur in der Karte stehen (Dimmen:
+  „Bildschirm dimmen“, „Nicht stören“: „Solange gedimmt wird“), nie mit dem Namen einer Spur. Und ein
+  Abnahmeskript, das länger als ein Werkzeug-Aufruf läuft (rund 10 min), gehört in den Hintergrund oder
+  in Phasen: ein Abbruch am Zeitlimit beendet Python ohne `finally`, Stores und Anzeige bleiben
+  verstellt.** Hergang: In #255 meldete `!Nicht stören` einen Fehlbefund (die Tagesleiste führt die Spur
+  auch bei Krank), und der erste Krank-Lauf brach mitten im Entfernen ab. (#255)
+- **Gibt es am Emulator keinen Ruf-Typ, stellt man im ENTWURF eines Dienst-Typs mit Kalenderspanne
+  (Frühschicht) die Kategorie auf Rufbereitschaft (Kategorie-Dialog → „Rufbereitschaft“), prüft Leiste
+  und Ereignisliste und verlässt die Seite mit Zurück → „Verwerfen“ – nichts wird gespeichert, ein Blick
+  in die Typ-Seite danach belegt „Dienst“. In Git Bash mit `MSYS_NO_PATHCONV=1` bekommt Windows-Python
+  den Pfad `/c/…` unverändert und findet die Datei nicht: Skriptpfade als `C:/…` schreiben.** Hergang:
+  #273; der erste Screenshot-Lauf wischte wegen des Pfads nicht und lieferte sechs gleiche Bilder.
+  (#273)
+- **Zwei Werkzeug-Fallen, beide als App-Befund missverstehbar.** (1) `pruefe_texte.py` erreicht mit
+  `--seiten 8` die Typ-Seite bei 320 dp nicht bis zum Ende (157 gelesene Texte; mit `--seiten 16` waren
+  es 211 und der Lauf bestand; „fehlt: Solange gedimmt wird“ und „Endet spätestens um steht vor …“ waren
+  das Werkzeug, nicht die App) – für lange Seiten `--seiten 16`. (2) Nach einem Dichtewechsel verschiebt
+  sich eine Listenzeile: ein Tipp auf die Koordinate vom anderen Lauf trifft nichts, und
+  `pruefe_texte.py` prüft dann still die Liste statt der Zielseite (erkennbar an Texten der VORIGEN
+  Seite im „Gelesen“-Block, hier „Noch kein Typ in dieser Kategorie.“). Das Tippziel jedes Mal per
+  `uiautomator dump` suchen und erst dann tippen, mit Wischen bis zum Fund. Außerdem: Python-Skripte
+  unter Windows sehen `/tmp` aus Git Bash nicht (anderer Pfad), Skripte und Erwartungsdateien in ein
+  Verzeichnis unter `%TEMP%` legen; und die Arbeitskopie hat CRLF – ein Ersetzen per Skript mit `\n` im
+  Suchtext findet nichts. (#276)

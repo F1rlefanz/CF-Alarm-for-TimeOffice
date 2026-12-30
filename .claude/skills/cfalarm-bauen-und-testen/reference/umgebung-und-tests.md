@@ -30,6 +30,7 @@
 - Drei Verdrahtungen sind bewusst ohne JVM-Test
 - Die Gate-Kette ist am Emulator nicht end-to-end prüfbar
 - Mutationsproben, Windows-Python und Reflection-Tests (Umbau Schichttyp, Oktober/November 2026)
+- Aus Umbau Etappe 5
 
 ---
 
@@ -338,3 +339,26 @@ muss rot werden). Was dabei gelernt wurde:
   Dimmers prüft `DimScheduleUseCaseTest.kt` über die Hilfe `mitDimmTick` — `mockConstruction(Intent)`
   plus `mockStatic(PendingIntent)`. Nur `mockStatic` reicht nicht: `Intent.setAction()` liefert im
   Android-Stub `null`, und Kotlin wirft beim Aufruf „setAction(...) must not be null“.
+
+## Aus Umbau Etappe 5
+
+- **`whenever(mock.suspendFunktion()).thenAnswer { result }` verpackt ein `Result` doppelt
+  (`getOrThrow()` liefert dann `Success(...)`); ein schaltbares `Result` wird bei jeder Änderung per
+  `thenReturn` neu gestubbt.** Hergang: #274 – alle Ablauf-Tests über `reschedule()` sahen zuerst still
+  „nichts passiert“, weil der Fehler im Fang von `reschedule()` landete; ein Testlauf mit `println`
+  zeigte die doppelte Hülle. (#274)
+- **Drei Lehren.** (1) **Ein Gerätetest, der „die Meldung ist nach dem Rückfall weg“ prüft, muss den
+  Zustand messen, wenn CF-Alarm ERZEUGT wird (`ActivityLifecycleCallbacks`), nicht am Ende:** sobald die
+  App läuft, räumt die Kette die Erinnerung ohnehin ab (`gleicheAb` ohne offenes Ruf-Fenster →
+  `zieheZurueck`), und eine Mutante „Activity nimmt im Rückfall nicht weg“ blieb in
+  `RufVortagErinnerungSmokeTest` zunächst unentdeckt. (2) **Auf dem Emulator mit eingerichteter
+  Anmeldung statt `connectedDebugAndroidTest` (deinstalliert die App) `assembleDebug
+  assembleDebugAndroidTest`, beide per `adb install -r`, dann `adb shell am instrument -w -e class
+  <Klasse> <Paket>.test/androidx.test.runner.AndroidJUnitRunner`** – derselbe Testcode, die Anmeldung
+  bleibt. (3) **Der JVM-Test eines `PendingIntent`-/`NotificationCompat.Builder`-Baus trägt ohne
+  Robolectric:** `mockConstruction(Intent)` (Konstruktorargumente per `context.arguments()`),
+  `mockStatic(PendingIntent)` mit `verify(…, never())` für `getBroadcast`/`getService`, und am Builder
+  `mActions` sowie `mContentIntent` (per Reflection). Bedingung: der Builder-Bau steht in einer eigenen
+  `internal`-Funktion und der Intent wird OHNE Verkettung gebaut (`val i = Intent(…); i.addFlags(…)`),
+  sonst liefert der Stub `null`. Ein Quelltext-Test mit `\n` im Suchtext muss `\r\n` vorher
+  normalisieren (Windows-Arbeitskopie, siehe Kurzregel zu Zeilenenden). Hergang: #275. (#275)

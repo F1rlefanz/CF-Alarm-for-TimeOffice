@@ -97,8 +97,8 @@ das baut man dieselbe Falle in neuer Form nach.
   jedes ViewModels verwirft den Zwischenspeicher ebenfalls — sonst nennt „Abgeglichen um" einen
   Abruf, der nie bei Google war. Hergang in `reference/kalender-datenfluss.md`.
 - **Rufbereitschaft ist die Kategorie eines Schichttyps (gespeichert als Flag
-  `ShiftDefinition.isOnCall`), EINE Quelle für zwei Leser**: die stündliche Kalender-Abfrage an
-  solchen Tagen (`RufbereitschaftAbfrage`, Regeln im Wecker-Skill) und den DND-Cutoff. Welches
+  `ShiftDefinition.isOnCall`), EINE Quelle für zwei Leser**: die stündliche Kalender-Abfrage ab
+  18:00 am Vortag bis Spannenende (`RufbereitschaftAbfrage`, Regeln im Wecker-Skill) und den DND-Cutoff. Welches
   Kürzel eine Rufbereitschaft ist, weiß nur der Nutzer seiner Station — deshalb die Kategorie-Wahl
   auf der Typ-Seite mit dem Text, WARUM stündlich gefragt wird (kein Stups vom Kalender). Die alte
   DND-Namensliste `dnd_oncall_shifts` übernimmt `RufbereitschaftMigration` einmalig (App-Start,
@@ -195,7 +195,7 @@ das baut man dieselbe Falle in neuer Form nach.
   (`Erkennung.ignorierteTermine`) — `getAllMatchingShifts` enthält sie NICHT, wie bei Krank.
 - **Welche Typen eine AUSWAHLLISTE anbieten darf, entscheidet EINE Funktion:
   `ShiftDefinition.istWaehlbareSchicht()`** (`SchichttypAuswahl.kt`: aktiv UND weder Krank noch
-  Ignorieren, #171). Listen rufen `waehlbareSchichttypen()`/`waehlbareSchichtNamen()`, nie eine eigene
+  Ignorieren, #171). Listen rufen `waehlbareSchichttypen()`, nie eine eigene
   `isEnabled && !isSickDay`-Bedingung. Bewusst ausgenommen: `ShiftViewModel.schichtFolgen` (braucht
   Ignorieren für „wird übergangen"), „Gehört zu" im Einordnen-Dialog (`gehoertZuZiele`: nur ohne
   Ignorieren) und die Wahl bei „Ohne Kalendereintrag" (Krank und ausgeschaltete Typen wählbar).

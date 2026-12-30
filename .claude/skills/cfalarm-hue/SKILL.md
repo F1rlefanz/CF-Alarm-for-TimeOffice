@@ -15,6 +15,7 @@ das baut man dieselbe Falle in neuer Form nach.
 ## Hergang und Belege
 
 - `reference/hue-api-und-regeln.md` — API-Semantik, Verbindung, Regelabgleich, Auto-Aus, Scopes
+- `reference/licht-am-typ.md` — Lichtregeln am Schichttyp (seit 1.60.0): Übernahme, Lesen, Schreiben, Lichtwecker, Anzeigen
 - `reference/vorschau-und-lampentest.md` — Regel-Vorschau und das Blitzen einzelner Lampen
 - `reference/pflichtregeln-aus-claude-md.md` — die Pflichtregeln aus der CLAUDE.md im vollen Wortlaut, mit Begründung
 
@@ -22,6 +23,18 @@ das baut man dieselbe Falle in neuer Form nach.
 
 ## Kurzregeln
 
+- **Lichtregeln stehen am Schichttyp** (`ShiftDefinition.licht`, seit 1.60.0). Gelesen wird über
+  `HueRuleUseCase.getAllRules()` → `TypLichtQuelle` (strikt; Lesefehler = Fehlschlag, KEIN Rückfall auf
+  den Hue-Store), geschrieben über `TypLichtSchreiben` in EINER Transaktion
+  (`updateShiftConfig(transform)`). Auch Anzeigen nehmen `TypLichtQuelle(config).regeln`. Der Hue-Store
+  hält nur noch Bridge und Altbestand; `renameShiftPattern` zieht allein diesen nach.
+- **`shiftPattern` einer Regel am Typ bedeutet nichts** — der Ort sagt den Typ, der Leser überschreibt
+  das Feld mit dem Typnamen. Migrierte Kopien tragen weiter `"ALL"`: wer eine gespeicherte Regel ändert,
+  setzt vorher den Typnamen ein. Gleichnamige Typen: der erste gewinnt.
+- **Jeder neue Leser des Hue-Stores im Prozessstart fragt vorher `NutzerEntsperrung.istEntsperrt()`** —
+  sonst liest die Licht-Migration im selben Prozess still `[]` und setzt `lichtStufe` endgültig.
+- **Ein Bridge-Aufruf ohne Tipp** (Neulesen beim Betreten des Hue-Tabs) läuft nur bei erteiltem lokalem
+  Netzwerkzugriff und öffnet nie den Systemdialog.
 - **Das Auto-Aus gehört der BRIDGE, nicht dem Handy** — als Bridge-Zeitplan im selben Atemzug mit dem
   Einschalten. Der frühere `AutoOffWorker` ist ersatzlos weg; kein Fallback nachbauen.
 - **Timer (`PT00:30:00`), nicht absolute Zeit** — läuft auf der Uhr der Bridge, immun gegen Drift/DST.
@@ -59,9 +72,9 @@ das baut man dieselbe Falle in neuer Form nach.
 - **`findApplicableRules` matcht exakten Definitionsnamen ODER `UNIVERSAL_SHIFT_PATTERN`** — kein
   Keyword, kein Teiltreffer. **`autoOffTargetsOf()` filtert bewusst NICHT nach Schichtnamen**
   (sonst verlören UNIVERSAL-Regeln ihr Auto-Aus).
-- **`UNIVERSAL_SHIFT_PATTERN = "ALL"` ist über den Regel-Editor erreichbar**; UI referenziert die
-  Konstante, der Rücklesepfad nutzt denselben Maßstab (`ignoreCase`), Anzeige sagt „Alle Schichten".
-  Das Matching selbst bleibt unverändert.
+- **`UNIVERSAL_SHIFT_PATTERN = "ALL"` gibt es nur noch für den Altbestand** (bis Etappe 9): die
+  Oberfläche kann es seit #255 nicht mehr setzen, `createRule` lehnt es ab, die Übernahme macht daraus
+  eine Kopie je Typ.
 - **`HueLightAction.targetId` ist BRIDGE-LOKAL — der Anker über Geräte hinweg ist `targetName`.**
   Bei Mehrdeutigkeit lieber nicht zuordnen als falsch; Lampen- und Gruppen-Namensraum bleiben
   getrennt; eine gescheiterte Abfrage ändert und meldet NICHTS (`lightsFailed`/`groupsFailed`).
@@ -81,8 +94,8 @@ das baut man dieselbe Falle in neuer Form nach.
 - **Abbruch-Timer und Vorschau-Auto-Aus hängen an `followUpScope`, nicht am Aufrufer.**
 - **Nichts in `runLightTest()` darf `refreshLightTargets()` benutzen** — das ist fire-and-forget.
   Wer Ziele braucht, ruft `getAllLightTargets()` und **wartet**.
-- **Regel speichern navigiert sofort weg** — ein Fehler landet dadurch auf dem `HueSettingsScreen`
-  statt im Formular (bekannt, bisher unkritisch).
+- **Der Regel-Editor navigiert erst nach ERFOLG** (`speichereRegelAmTyp`,
+  `navigateBackNachSpeichern`); bei einem Fehlschlag bleibt er offen. Bis 1.59 ging er sofort zurück.
 
 ### Szenen (seit v1.35.0)
 
@@ -169,13 +182,13 @@ das baut man dieselbe Falle in neuer Form nach.
   STRUKTURELL**: `HueRuleFormState.toRule()` liest nur die Felder des aktiven Modus. Der Modus
   wird an genau EINER Stelle hergeleitet (`HueScheduleRule.modus`) — Editor, Regel-Liste und Tab
   lesen dort, drei eigene Herleitungen waeren drei Wahrheiten.
-- **Stille Schicht = kein Hue, auf BEIDEN Wegen.** Der `AlarmReceiver` überspringt Hue für `isSilent`;
-  bis 1.45 plante `HueSmartScheduler` den Sonnenaufgangs-Worker trotzdem 15 min vor der Weckzeit —
-  das Licht fuhr nachts hoch, und weil der Wecker still blieb, entstand kein Auto-Aus. Gefunden über
-  die Statuszeile (#70). Ein dritter Hue-Pfad muss die Stille ebenfalls prüfen — auch ein rein
-  ANZEIGENDER: die Licht-Spur der Tagesleiste tut es (nächste Regel unten, #195).
+- **Stummer Wecker = LICHTWECKER, auf BEIDEN Wegen** (seit #251, vorher galt das Gegenteil): der
+  `AlarmReceiver` führt die Hue-Regeln auch beim stillen Wecker aus, `HueSmartScheduler` plant seinen
+  Vorab-Sonnenaufgang. Weg fallen nur Ton, Vibration, Vollbild und Wecker-Notification. Beide Pfade und
+  alle Anzeigen (Tagesleiste, Statuszeile, Licht-Kärtchen, Tageslicht-Urteil) müssen es GLEICH halten:
+  bis 1.45 lief nur einer von ihnen, das Licht fuhr nachts hoch und ging nie aus (#70).
 - **Der Sonnenaufgangs-Worker prüft beim Feuern, ob sein Wecker noch gilt**
-  (`HueSmartScheduler.sonnenaufgangNochGedeckt`: derselbe aktive, nicht stille Wecker zur
+  (`HueSmartScheduler.sonnenaufgangNochGedeckt`: derselbe aktive Wecker, auch ein stiller, zur
   mitgeführten Weckzeit; Bestand unlesbar = kein Licht). Bis 1.50.0 räumte nur der Alarm-Beobachter
   (1,5 s Entprellung, nur solange der Prozess lebt) einen geplanten Sonnenaufgang ab: wer krank
   „Dienst fällt aus“ tippte und die App wegwischte, bekam das Licht trotzdem — ohne Auto-Aus, weil
@@ -184,9 +197,10 @@ das baut man dieselbe Falle in neuer Form nach.
   Regeldauer, ggf. gekuerzt auf den Hell-Zeitpunkt, `HueRuleUseCase.vorabAutoAusZiele`); feuert der Wecker, ersetzt
   `scheduleBridgeAutoOff` den Zeitplan — je ZIEL; Timer anderer Ziele bleiben stehen (sonst blieb eine Rampe, deren Regel zur Weckzeit wegfiel, ohne Auto-Aus an). Sonst blieb ein Licht an, dessen Rampe schon lief,
   als der Tag freigegeben wurde. Regeln ohne Auto-Aus-Dauer bleiben bewusst an (wie nach jedem Wecker).
-- **`IHueConfigRepository.getConfiguration()` emittiert bei JEDER Änderung des @HueDataStore** — die
-  Statuszeile je Schicht liest geänderte Regeln darüber nach. Ein `distinctUntilChanged` dort macht sie
-  für Regeländerungen blind.
+- **`IHueConfigRepository.getConfiguration()` ist für Anzeigen nur AUSLÖSER, nie Wert**: der Flow
+  emittiert bei jeder Änderung des @HueDataStore, degradiert bei einem Lesefehler auf „nicht
+  eingerichtet" und endet danach. Den Wert liefert `bridgeEingerichtetOderFehler()` (strikt, #253);
+  geänderte Regeln kommen über die Schicht-Konfiguration.
 - **„Nur bei Dunkelheit“ (#140, `HueScheduleRule.hellAb`) gilt an JEDER Stelle, an der
   `passtAufSchicht` prueft** — `findApplicableRules`, `matchingPreAlarmSunriseRules` (Vorab-Rampe
   UND Vorlaufzeit), `scheduleSunriseStarts`, `SunriseStartWorker`, `AlarmReceiver` (Snooze:
@@ -194,8 +208,8 @@ das baut man dieselbe Falle in neuer Form nach.
   kalten Prozess wirft der den gerade klingelnden Wecker beim Laden als verstrichen weg, die
   Bedingung lief dann still ins Leere — Review 14.10.2026). Verglichen wird die **Weckzeit** (strikt `<`) mit dem Hell-Zeitpunkt
   **des Wecktags**, auch bei der Sonnenaufgangs-Rampe: ganz oder gar nicht. `SchichtFolgen` zaehlt
-  nur. **Ein kuenftiger weiterer Hue-Pfad muss die Bedingung mit anwenden** (wie die stille Schicht;
-  die Tagesleiste tut es seit #195, siehe unten).
+  nur. **Ein kuenftiger weiterer Hue-Pfad muss die Bedingung mit anwenden**
+  (die Tagesleiste tut es seit #195, siehe unten).
   Kein Ort/Lesefehler = Regel laeuft. Das Auto-Aus bei Tageslicht ist NICHT Teil davon, sondern
   eine eigene Wahl je Regel (`ausBeiHell`, #143, naechste Regel).
 - **„Auto-Aus spaetestens bei Tageslicht“ (#143, `HueScheduleRule.ausBeiHell`) hat EINEN
@@ -207,8 +221,8 @@ das baut man dieselbe Falle in neuer Form nach.
   1 min; kein Ort/keine Weckzeit = Dauer. Die Editorzeile (`HueRuleFormState.autoAusUrteil`) nutzt
   dieselben Funktionen. Gespeichert wird die Wahl nur mit Auto-Aus-Dauer.
 - **Die Licht-Spur der Tagesleiste (`tagesleiste/TagesleisteLicht.kt`, `licht(...)`, #195) ist ein
-  weiterer LESER der Hue-Regeln und wendet beide Bedingungen an**: kein Licht bei stillem Wecker,
-  Wecker aus, ohne Weckpunkt (Krank, Ignorieren, ungültige Weckzeit) und ohne eingerichtete Bridge
+  weiterer LESER der Regeln am Typ und wendet dieselben Bedingungen an**: Licht auch bei stummem Wecker
+  (#251), keins bei Wecker aus, ohne Weckpunkt (Krank, Ignorieren, ungültige Weckzeit) und ohne eingerichtete Bridge
   (`hasStoredBridge`, nicht „verbunden"); Regelwahl `enabled && passtAufSchicht`, „Nur bei
   Dunkelheit" am Wecktag des Weckpunkts. Anders als Dimmer/DND behält Hue bei Wecker aus KEINEN
   Anker — Hue-Regeln laufen nur zu einem Alarm. **Eine Anzeige ruft `autoOffTargetsOf()` NIE mit

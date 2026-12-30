@@ -18,6 +18,7 @@ das baut man dieselbe Falle in neuer Form nach.
 - `reference/tag-freigeben.md` — "Tag freigeben": Gate, Backstop, manuelle Wecker, Direct-Boot-Grenze
 - `reference/master-pause.md` — die Master-Pause und ihre Backstops
 - `reference/vorwecken.md` — warum der Wecker den Bildschirm selbst weckt (FP6-Verdraengung)
+- `reference/rufdienst-vorabend.md` — Ruf-Abfrage ab 18 Uhr am Vortag und die Erinnerung „Morgen Rufdienst"
 - `reference/pflichtregeln-aus-claude-md.md` — die Pflichtregeln aus der CLAUDE.md im vollen Wortlaut, mit Begründung
 
 ---
@@ -92,7 +93,8 @@ das baut man dieselbe Falle in neuer Form nach.
   fällt aus" von/bis) ist eine Folge von Einzeltagen: bricht ein Tag, bleiben die vorherigen frei,
   die Neben-Ketten laufen EINMAL am Ende. Hergang in `reference/tag-freigeben.md`.
 - **Stille Schicht (`isSilent`) gated NUR die Wecker-AUSLÖSUNG**, nicht die `AlarmInfo` selbst;
-  `alarmTime` bleibt ein nicht-nullables Pflichtfeld. Fail-safe: Lookup-Fehler = NICHT still.
+  `alarmTime` bleibt ein nicht-nullables Pflichtfeld. Weg fallen Ton, Vibration, Vollbild und
+  Wecker-Notification; das LICHT läuft (seit #251, `fuehreWeckvorgangAus`). Fail-safe: Lookup-Fehler = NICHT still.
   **Im KALT gestarteten Prozess fehlt die `AlarmInfo`** (der Bestand wirft den gerade klingelnden
   Wecker beim Laden weg) - dann entscheidet die AKTUELLE Schichtdefinition zum Intent-Schichtnamen,
   exakt verglichen (`AlarmReceiver.isSilentAlarm`, seit 1.52.1; vorher klingelte eine stille Schicht
@@ -187,6 +189,14 @@ das baut man dieselbe Falle in neuer Form nach.
   `scheduleNext()`; kein WorkManager-Periodic, weil Doze den um Stunden schiebt. Hergang im
   Kalender-Skill `cfalarm-kalender-und-schichten` (Hergang-Datei zum Kalender-Datenfluss,
   Abschnitt Rufbereitschaft).
+- **Die Ruf-Kette beginnt um 18:00 am VORTAG** (#272): zwei Raster je Spanne (18:00 + k·1 h bis Beginn,
+  dann Beginn + k·1 h), weiter EINE Kette und EIN Planer. Ein freigegebener Ruftag hat kein
+  Vortagsfenster, weil `filtereSpannen` ihn vorher entfernt — keine eigene Prüfung bauen.
+- **Die Erinnerung „Morgen Rufdienst" (`service/RufVortagErinnerung`, ID 2205) hat KEINEN eigenen
+  Alarm**: `reschedule()` gleicht sie ab, `cancel()` zieht sie zurück. Tippen und Knopf führen per
+  `getActivity` auf `TimeOfficeOeffnenActivity`, nie auf einen Receiver oder Service (Android 12).
+  „Geöffnet" nimmt sie über `nimmWeg()` weg, NICHT über `zieheZurueck()`: das löschte den Merker, und
+  sie käme stündlich wieder. Hergang: `reference/rufdienst-vorabend.md`.
 - **Die Netz-Nachholung ist ein EINMALIGER WorkManager-Auftrag** (`NetworkType.CONNECTED`), kein
   zweiter Planer der Kette und kein Timer. Nur bei nachgewiesener Netzursache und gedeckelt
   (`MAX_NETZ_NACHHOLVERSUCHE`) — ein Captive Portal erfuellt „Netz verfuegbar" dauerhaft. Sie geht

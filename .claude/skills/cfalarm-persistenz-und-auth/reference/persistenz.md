@@ -18,6 +18,7 @@
 - `saveAlarm()` meldete Erfolg, obwohl nichts geschrieben wurde
 - Die Quellen der Tagesleiste: Unbekannt statt leer, je Quelle einzeln (#196)
 - Dimmen und „Nicht stören" am Typ: Speicherform, Marker, Migration, Entwurf (Umbau Etappe 3)
+- Licht am Typ: Speicherform, Migration, Schreibstelle (Umbau Etappe 4, 1.60.0)
 
 ---
 
@@ -175,9 +176,8 @@ liest Spannen, Dimm-Regeln, Dimm- und DND-Schalter, Hue-Regeln und Hue-Konfigura
   Dimmen und „Nicht stören" aus der Konfiguration (`TagesleisteQuellen.typen`) über
   `IShiftUseCase.getCurrentShiftConfig()` — ein `Result`, neu gelesen bei jedem neuen
   `currentShiftConfig`, nie über den Flow `shiftConfig`, der auf Standardwerte degradiert. Ein
-  Lesefehler macht BEIDE Spuren `Quelle.Unbekannt` (Test `TagesleisteQuellenTest`). Offen bleibt der
-  Hue-Teil: `HueConfigRepository.getConfiguration()` („Bridge eingerichtet") degradiert weiter
-  selbst; das holt Etappe 4.
+  Lesefehler macht BEIDE Spuren `Quelle.Unbekannt` (Test `TagesleisteQuellenTest`). Der
+  Hue-Teil („Bridge eingerichtet") ist seit #253 ebenso strikt (`bridgeEingerichtetOderFehler()`).
 - **Falle `getScheduleRules()`:** fängt `Exception`, also auch `CancellationException`, und verpackt
   sie in `Result.failure` — `alsQuelle` wirft sie weiter.
 - **Spannen werden bei ZWEI Anlässen neu gelesen** (Prüfer-Befund): neue Eventliste UND das Ende von
@@ -246,3 +246,75 @@ Hier steht, wie sie gespeichert und übertragen werden.
   „unberührt". Das ersetzt die #221-Aussage, die Farbwärme bleibe beim Speichern immer stehen. Ein
   Bundle ohne den Schlüssel liest sich unverändert (Test `DimmenWeitereOptionenTest`). Wie Dimmen und
   „Nicht stören" im Bundle liegen (ein JSON-Element an achter Stelle): UI-Skill, `typ-seite.md`.
+
+## Licht am Typ: Speicherform, Migration, Schreibstelle (Umbau Etappe 4, 1.60.0)
+
+- **Die Lichtregeln des Typs liegen roh in `ShiftDefinition.licht` (`TypLicht`, Schlüssel
+  `licht.regeln`, Muster `TypDimmen`): Leser nehmen `TypLicht.regeln` (gedeutet zu `HueScheduleRule`),
+  Schreiber `TypLicht.mitRegeln`; eine undeutbare Regel (unbekannter Wert in `TargetType`, `ActionType`,
+  `HellAb`) bleibt wortgleich gespeichert und läuft nicht. Marker der Licht-Migration ist
+  `ShiftConfig.lichtStufe`, bewusst NICHT `modellStufe = 2`, und `aufStandardZurueckgesetzt()` übernimmt
+  beide.** Hergang: 1.59.0 kennt `modellStufe` und schreibt sie zurück, die Regeln am Typ nicht – nach
+  einem Revert stünde die Stufe ohne Regeln, und die Migration liefe nie wieder (Test
+  `AltDecoderKompatibilitaetTest`, eingefrorene Kopie `V1_59_0`). (#246)
+- **Wer `TypLichtUebersetzung.uebersetze` aufruft, übergibt die Hue-Regeln STRIKT gelesen – eine leere
+  Liste setzt `lichtStufe` endgültig.** `HueConfigRepository.getScheduleRules()` ist beim Dekodieren
+  strikt (`Result.failure`), nicht aber der `getConfiguration()`-Flow (`.catch {
+  emit(emptyPreferences()) }`), und vor der ersten Entsperrung liefert auch `getScheduleRules()` still
+  `[]` (CE-Store): die Migration fragt deshalb vorher `NutzerEntsperrung.istEntsperrt()`. Sonst würde
+  eine zu „leer“ degradierte Lesestörung zur Schreibwahrheit, und kein Typ bekäme je seine Regeln
+  (dieselbe Falle wie #216 bei den Dimm-Regeln). (#247)
+- **`TypModellMigration.migriereEinmalig()` hat zwei unabhängige Schritte: erst Dimmen/DND
+  (`modellStufe`), dann Licht (`lichtStufe`), je mit eigenem `try/catch`, eigenen Toren und eigenem
+  Schreibvorgang. Der Licht-Schritt läuft auch, wenn der erste scheitert. `stand` wird einmal am Ende
+  gesetzt (`Fehlgeschlagen(grund, schritt)`, der erste gescheiterte Schritt gewinnt). Der Licht-Schritt
+  liest die Hue-Regeln STRIKT über `IHueConfigRepository.getScheduleRules()` (Fehlschlag =
+  `HUE_REGELN_NICHT_LESBAR`, nie „keine Regeln“) und hat dasselbe Tor gegen die leere oder
+  Standard-Konfiguration wie der erste Schritt.** Hergang: Die Übersetzung schreibt die ganze
+  Konfiguration. Über einen vor dem Entsperren gelesenen Standard wäre die echte weg, und die
+  Betreuer-Reihenfolge in #248 nannte dieses Tor nicht (Test „Licht - Standard-Konfiguration mit
+  Hue-Regeln schreibt nichts und zeigt die Karte“). (#248)
+- **Ein „Zwilling von #234“-Test mit LEEREM Altbestand fängt bei einer rein hinzufügenden Übersetzung
+  nichts. Den Schutz je Objekt (Typ trägt schon etwas → bleibt) fängt erst ein Fall, in dem der
+  Altbestand für genau diesen Typ etwas mitbringt.** Hergang: In #248 gemessen: Ohne die Abkürzung
+  „leerer Bestand → nur Stufe“ in `TypLichtUebersetzung` blieb der Fall des Eigentümers grün. Ohne den
+  Zweig „Typ trägt schon Licht“ wurde erst der Geschwisterfall rot (Test „Zwilling 234 …“). (#248)
+- **Die Schicht-Konfiguration hat eine Transform-Schreibstelle
+  `IShiftConfigRepository.updateShiftConfig(transform)`: EINE `dataStore.edit`-Transaktion, Entsperr-Tor
+  VOR `edit`, strikt aus den Preferences der Transaktion dekodiert (nicht aus dem Cache),
+  `Broken`/gesperrt = Fehlschlag ohne Schreiben (Rohdaten-Sicherung erst NACH der Transaktion, kein
+  `edit` im `edit`), gleiches Ergebnis = kein Write. Lichtregeln am Typ werden NUR darüber geschrieben.
+  Der Interface-Rumpf scheitert absichtlich (Fakes kompilieren weiter, eine vergessene Umsetzung macht
+  nie still Lesen-dann-Speichern). Jeder Schreiber VERWIRFT den 30-s-Cache statt ihn zu setzen, ein
+  frischer Read cacht nur, wenn seit seinem Beginn niemand geschrieben hat (`schreibVersion`), der
+  Anzeige-Flow setzt ihn nicht, sondern verwirft ihn, wenn er vom veröffentlichten Stand abweicht
+  (#264).** Hergang: Der Ziel-Abgleich läuft im Hintergrund (Bridge-Kontakt, Import); mit
+  Lesen-dann-Speichern überschrieb er einen gleichzeitig gespeicherten Stand. Zwei Schreiber, die den
+  Cache nach ihrem `edit` setzten, konnten ihn auf den älteren Stand zurückdrehen, und das nächste
+  Lesen-Kopieren-Speichern (`ShiftUseCase`) schriebe den zurück. Test `TypLichtSchreibenTest` (ein `Tor`
+  parkt die erste Transaktion, der zweite Schreiber läuft garantiert währenddessen; Mutation
+  Lesen-dann-Speichern rot). Testbar über den `internal`-Konstruktor `ShiftConfigRepository(dataStore,
+  entsperrt)` gegen einen echten Datei-DataStore (`EchteSchichtKonfiguration`), NICHT gegen den
+  `SpeicherStore` anderer Tests, dessen `updateData` nicht serialisiert. Noch Lesen-Kopieren-Speichern
+  machen `ShiftUseCase` (Typ-Seite) und `TypModellMigration` – Gegenrichtung offen, #259. (#250)
+- **Import: Werte schreiben → `TypModellMigration.migriereEinmalig()` (auch der Licht-Schritt) →
+  Ziel-Abgleich (`reconcileImportedHueTargets`, schreibt am Typ) → Hue-Planung. Die Reihenfolge ist
+  tragend.** Hergang: Liefe der Abgleich vor der Migration, glich er bei einem alten Export (Licht noch
+  im Hue-Store) leere Typen ab, und die Migration kopierte danach die Lampen-ids des Quellgeräts an die
+  Typen (Test `ImportHueNachzugTest` „Import-Reihenfolge …“, mit echter `TypLichtUebersetzung` als
+  Stand-in des Licht-Schritts; Mutation rot). (#250)
+- **„Bridge eingerichtet“ hat für Anzeigen eine STRIKTE Lese-Stelle:
+  `IHueConfigRepository.bridgeEingerichtetOderFehler()` (`Result`, `CancellationException` fliegt
+  weiter; der Interface-Rumpf scheitert absichtlich). `getConfiguration()` degradiert zur Laufzeit
+  weiter auf „nicht eingerichtet“ und BEENDET danach seinen Flow (`.catch`) – eine Anzeige nimmt ihn nur
+  als Auslöser, nie als Wert. Ein Lesefehler macht die Licht-Spur `Quelle.Unbekannt` („Gerade nicht
+  lesbar: Licht“) und die Statuszeile „Licht: nicht lesbar“, nie „keine Bridge“. Die Lichtquelle der
+  Leiste braucht Konfiguration UND Bridge-Einrichtung.** Hergang: Über den degradierenden Flow hätte ein
+  unlesbarer Hue-Store „keine Bridge, kein Licht“ behauptet (Test `TagesleisteQuellenTest` „ein
+  unlesbarer Hue-Store - das echte Repository …“). (#253)
+- **`dataStore.edit` veröffentlicht den neuen Stand an `data`, bevor es zurückkehrt: wer einen
+  Lese-Cache erst NACH dem `edit` verwirft, liefert einem Beobachter des Flows noch den alten Stand
+  (#264, behoben in 1.60.0: der Anzeige-Flow verwirft einen Cache, der vom veröffentlichten Stand
+  abweicht, und erhöht `schreibVersion`; Test `ShiftConfigCacheNachSchreibenTest`).** Hergang: Am
+  Emulator blieb eine entfernte Lichtregel auf der Typ-Seite stehen, und „Speichern“ schrieb sie zurück;
+  die Unit-Tests lesen den Speicher und sahen es nicht. (#255)

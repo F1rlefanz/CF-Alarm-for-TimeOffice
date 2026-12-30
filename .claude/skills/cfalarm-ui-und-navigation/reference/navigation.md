@@ -10,6 +10,8 @@
 - Navigationsschublade statt unterer Leiste (v1.38.0)
 - Gate-Kette als reine Funktion, „Später“ führt weiter (#132, 1.46.0)
 - Der Dimmer-Bereich entfällt (#226, Etappe 3)
+- Unterscreens der Typ-Seite (Umbau Etappe 4, 1.60.0)
+- Trampolin der Rufdienst-Erinnerung (Umbau Etappe 5, 1.61.0)
 
 - **Zurueck gehoert dem `BackHandler` in `MainScreen`.** Die App navigiert ueber einen eigenen
   `NavigationState`, nicht ueber Navigation-Compose — es gibt **keinen Backstack**, der Zurueck
@@ -38,16 +40,11 @@
   Der Kurzschluss in `MainScreen` (spart den Async-Call, solange das Gate noch offen ist) rechnet
   mit demselben `GateLage.akkuGateErledigt` (früher `batteryGateResolved`). Eine Ablehnung des Akku-Gates ist eine Aussage über die
   Akku-Ausnahme, keine über die davon unabhängigen Gates dahinter.
-- **`NavigationState.HueRuleConfig` braucht `cameFromSettingsList`, nicht nur `returnToTab`**
-  (bis #226 auch der Zwilling `DimmerRuleConfig`, der mit dem Dimmer-Bereich entfallen ist). `HueRuleConfig` ist auf zwei Wegen erreichbar (direkt vom **HUE-Tab** „Neue
-  Regel" ODER über `HueSettings` „Bearbeiten"), und der System-Back (`BackHandler`) UND der
-  Screen-eigene Zurück-Pfeil/Speichern-Button MÜSSEN für denselben Einstiegspfad zum selben
-  Ziel führen. Vor v1.22.0 taten sie das nicht: der Screen-eigene Weg ging immer zur Settings-Liste
-  (falsch bei Direkteinstieg vom Tab), der System-Back-Weg ging immer direkt zum Tab (falsch bei
-  Einstieg über die Settings-Liste) — zwei sich widersprechende, feste Annahmen statt einer
-  gemeinsamen. Real am Fairphone verifiziert (05.08.2026, alle 4 Hue-Kombinationen).
-  `DimmerRuleConfig` hatte damals nur den Weg über `DimmerSettings` (Default `true`) und trug das
-  Flag gleich mit; beide Zustände sind seit #226 entfallen.
+- **System-Back und screen-eigener Rückweg müssen für denselben Einstieg zum selben Ziel führen.** Seit
+  #255 hat der Regel-Editor nur noch EINEN Einstieg (`navigateToTypLichtregel(herkunft)`) und trägt sein
+  Ziel als Pflichtfeld `zurueckZu: TypSeite`. Hergang: Mit zwei Einstiegen (Hue-Tab, Hue-Einstellungen)
+  gingen vor v1.22.0 beide Rückwege von verschiedenen festen Zielen aus; danach unterschied sie das
+  Flag `cameFromSettingsList` (am Fairphone belegt 05.08.2026), das mit #255 entfallen ist.
 
 ## Navigationsschublade statt unterer Leiste (v1.38.0)
 
@@ -98,10 +95,9 @@
   an. `MainTabZieleTest` haelt fest, dass jeder Enum-Wert genau einmal vorkommt - ein
   vergessener siebter Bereich waere sonst schlicht unerreichbar.
 
-- **Keine Direkteinstiege aus der Schublade zum Hue-Regel-Editor.** `HueRuleConfig` unterscheidet
-  seinen Rueckweg ueber ein einzelnes `cameFromSettingsList`-Boolean (bis #226 ebenso der
-  entfallene `DimmerRuleConfig`). Ein dritter Einstiegspfad sprengt es und braeuchte erst einen
-  `Herkunft`-Enum. Die Schublade enthaelt genau die Bereiche aus `MainTab` (seit #226 fuenf).
+- **Keine Direkteinstiege aus der Schublade zum Hue-Regel-Editor.** Er gehört zu einem Typ und verlangt
+  die Typ-Seite als Rückweg (`zurueckZu`). Die Schublade enthaelt genau die Bereiche aus `MainTab`
+  (seit #226 fuenf).
 
 ## Gate-Kette als reine Funktion, „Später“ führt weiter (#132, 1.46.0)
 
@@ -135,8 +131,43 @@ allow` (der Uid-Modus hat Vorrang). TimeOffice-Gate erscheint nur, wenn TimeOffi
   „Philips Hue", „System-Status", „Einstellungen" (SPEC 3.7, Test `MainTabZieleTest`). Dimm-Fenster
   stellt man allein auf der Typ-Seite ein, die Geräte-Werte (Verdunkelung, Farbwärme, Vorschau,
   Bedienungshilfe) unter Einstellungen.
-- **Die Rückweg-Regeln** (`cameFromSettingsList`, `sitzung`, `editorFormularSchluessel`) gelten nur
+- **Die Rückweg-Regeln** (`zurueckZu`, `sitzung`, `editorFormularSchluessel`) gelten nur
   noch für `HueRuleConfig`. `OrtFuerTageslicht` hat zwei Einstiege (Einstellungen, Hue-Regel-Editor).
 - **Ein gespeicherter Reiter existiert nicht**: nach Prozesstod startet die App auf der Übersicht —
   es gibt also keinen alten Reiterwert `DIMMER`, der nach dem Update ins Leere zeigen könnte.
 - `HilfeThema.ANLEITUNG_DIMMER` ging mit den Bildschirmen.
+
+## Unterscreens der Typ-Seite (Umbau Etappe 4, 1.60.0)
+
+- **Ein Unterscreen der Typ-Seite hält deren ungespeicherten Entwurf: `NavigationState.TypSeite` trägt
+  eine `sitzung`, `MainScreen` legt die Seite unter `SaveableStateProvider(typEntwurfSchluessel())`, der
+  Unterscreen trägt den Herkunftszustand (`zurueckZu`) und reicht den Schlüssel durch
+  (`typEntwurfSchluessel()`, auch über `OrtFuerTageslicht`), geräumt wird nur über
+  `verworfeneAblagen()`. `imTypBereich` ist jetzt die Funktion `NavigationState.imTypBereich()` in
+  `NavigationState.kt` und folgt dem Schlüssel (betrifft die Kurzregel „Ein neuer `NavigationState` hat
+  FÜNF Stellen“).** Hergang: Der `rememberSaveable`-Entwurf endet mit der Komposition. Der Schlüssel ist
+  eine Sitzung statt der Typ-id, weil die Ablage einen Prozess-Neustart übersteht und eine id den alten
+  Entwurf wiederbelebte. Test `NavigationViewModelTest` („Rueckweg aus dem Editor am Typ …“, Mutationen
+  am Rückweg-Zweig und am Schlüssel je rot). (#252)
+- **`cameFromSettingsList` entfällt samt `NavigateToHueRuleConfig` und `navigateToHueRuleConfig`
+  (Ersatz: `navigateToTypLichtregel(herkunft)`, der einzige Weg in den Regel-Editor):
+  `NavigationState.HueRuleConfig` trägt `zurueckZu: TypSeite` als Pflichtfeld, `typId` ist daraus
+  abgeleitet, `returnToTab` gibt es dort nicht mehr; der Rückweg führt immer zu dieser Typ-Seite
+  (aufgelöst weiter nur in `navigateBackFrom()`).** Hergang: #255 nimmt dem Hue-Bereich „Neue Regel“ und
+  die Regel-Liste; Test `NavigationViewModelTest` „kein Navigationsweg fuehrt in einen Editor ohne Typ“
+  (per Reflection, gegen den Stand davor rot). (#255)
+
+## Trampolin der Rufdienst-Erinnerung (Umbau Etappe 5, 1.61.0)
+
+- **Die Kurzregel „Eine Benachrichtigung öffnet die App NUR über `MainActivity.einstiegIntent()`“ hat
+  eine bewusste Ausnahme: die Rufdienst-Erinnerung (`service/RufVortagErinnerung`) zeigt mit Tippen und
+  Knopf auf das Trampolin `TimeOfficeOeffnenActivity`; erst deren Rückfall öffnet CF-Alarm – und tut es
+  über `einstiegIntent`.** `EinstiegIntentTest` bleibt dafür grün (er sucht `Intent(…,
+  MainActivity::class.java)` und `getLaunchIntentForPackage` mit einem eigenen Paket). Die Beschriftung
+  „TimeOffice öffnen“ hat EINE Quelle, `RufVortagErinnerung.AKTION_OEFFNEN` (in `service/`, weil dort
+  kein `ui.`-Import erlaubt ist); die UI-Konstante `TIMEOFFICE_OEFFNEN` in `StatusPermissionCards.kt`
+  zeigt darauf. Der Status-Tab-Knopf ruft nur noch `TimeOfficeNachfassAbgleich.oeffneUndPlane(context)`
+  und nimmt damit die Erinnerung weg; die Karte „TimeOffice-Zuverlässigkeit“ erscheint am Emulator ohne
+  TimeOffice gar nicht (Status-Tab sonst unverändert, am 26.12.2026 belegt). **Fairphone-Nachsicht
+  (nicht am Emulator belegbar, weil dort kein TimeOffice liegt): Erinnerung → Knopf öffnet TimeOffice,
+  Erinnerung weg, Abgleich nach 3 und 10 min.** Hergang: #275. (#275)

@@ -73,5 +73,10 @@ Fallen und Belege im Einzelnen: `reference/emulator-fallen.md`.
   (`enabled="true"` auch gesperrt) — am Schalter bzw. am Bild ablesen.
 - **Zustände, die die Oberfläche nicht anlegen kann** (z. B. ein Dimm-Fenster ohne „Wann"): den
   Store bei angehaltener App per `run-as` sichern, ändern, danach das Original zurückkopieren.
+- **Lange Seiten bei 320 dp mit `--seiten 16`** (#276): mit 8 meldete `pruefe_texte.py` „fehlt", obwohl
+  der Text weiter unten stand. Nach einem Dichtewechsel das Tippziel neu suchen, sonst prüft es die Liste.
+- **Abnahme über mehrere Zustände im Hintergrund oder mit `timeout: 600000`** (#253): ein Abbruch
+  überspringt das `finally`, Stores und Anzeige bleiben verstellt.
+- **„Bridge verbunden" ohne echte Bridge:** HTTPS-Attrappe auf dem PC (#255, `reference/emulator-fallen.md`).
 - Hängt mobile-mcp am Gerät, ist die Bedienungshilfe still aus (Memory
   `env_mobile_mcp_legt_bedienungshilfen_lahm`).

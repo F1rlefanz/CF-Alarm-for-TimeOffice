@@ -33,9 +33,11 @@ das baut man dieselbe Falle in neuer Form nach.
 - **Die Navigationsschublade gehoert in `MainContentScreen`** - nur dort ist sie waehrend der
   Onboarding-Gates nicht komponiert. Und sie braucht `ModalDrawerSheet(drawerState = ...)`: nur
   diese Ueberladung behandelt Zurueck, sonst beendet ein Zurueck auf dem Home-Tab die App.
-- **`HueRuleConfig` braucht `cameFromSettingsList`**, nicht nur `returnToTab`: System-Back und
-  screen-eigener Zurück-Pfeil MÜSSEN für denselben Einstiegspfad zum selben Ziel führen. (Der
-  Zwilling `DimmerRuleConfig` ist mit dem Dimmer-Bereich entfallen, #226.)
+- **Der Regel-Editor kennt nur EINEN Einstieg** (`navigateToTypLichtregel(herkunft)`, #255):
+  `HueRuleConfig` trägt `zurueckZu: TypSeite` als Pflichtfeld. System-Back und screen-eigener Pfeil
+  lösen beide über `navigateBackFrom()` auf und führen zum selben Ziel.
+- **Ein Unterscreen der Typ-Seite hält deren ungespeicherten Entwurf** (#252): Ablage unter
+  `typEntwurfSchluessel()` (Sitzung, nicht Typ-id), geräumt nur über `verworfeneAblagen()`.
 - **Das Menü hat fünf Ziele** (`MainTab`: Übersicht, Wecker, Philips Hue, System-Status,
   Einstellungen; SPEC 3.7, Test `MainTabZieleTest`). `MainTab.DIMMER` und die Zustände
   `DimmerSettings`, `DimmerRuleConfig`, `DimmerPreview` samt Aktionen sind seit #226 entfallen;
@@ -114,7 +116,8 @@ das baut man dieselbe Falle in neuer Form nach.
   LAUNCHER, NEW_TASK|CLEAR_TOP|SINGLE_TOP, `EXTRA_EINSTIEG`). Ein expliziter Intent ohne
   MAIN/LAUNCHER wird bei fehlendem Task dessen Basis-Intent, und jeder spätere Launcher-Start legt
   eine weitere MainActivity obendrauf (Emulator 30.09.2026). `EinstiegIntentTest` hält beide
-  Absender daran.
+  Absender daran. **Einzige Ausnahme:** die Rufdienst-Erinnerung zeigt auf das Trampolin
+  `TimeOfficeOeffnenActivity` (#275); deren Rückfall nimmt wieder `einstiegIntent`.
 - **Ein Vorgang, ein Name, an der Stelle, deren Inhalt er veraendert.** Drei Beschriftungen fuer
   einen Aufruf sind drei Versprechen; ein blosses Symbol kann nicht sagen, WAS es tut.
 - **Ein Zeitstempel nennt, worauf er sich bezieht** - und wer eine Diagnose-Anzeige einbaut, prueft
@@ -222,7 +225,7 @@ Hergang, Textwahrheits-Entscheidungen und Tests: `reference/typ-seite.md`.
   Typ-Seite hat `BackHandler(enabled = geaendert) { rueckfrageOffen = true }`; ohne Änderungen löst
   der `BackHandler` in `MainScreen` über `navigateBackFrom` auf. Das Ziel steht nur in `rueckwegZiel`.
 - **Ein neuer `NavigationState` hat FÜNF Stellen**: Zustand, Aktion, Zweig in `rueckwegZiel`, Zweig in
-  `MainScreen` und — für Seiten des Typ-Bereichs — `imTypBereich` (sonst springt der Scroll-Stand der
+  `MainScreen` und — für Seiten des Typ-Bereichs — `NavigationState.imTypBereich()` (sonst springt der Scroll-Stand der
   Typ-Liste). **`rueckwegZiel` hat `else -> MainTab.HOME`**: ein vergessener Zweig kompiliert und
   landet still auf der Übersicht; fangen kann das nur `NavigationViewModelTest`.
 - **Eine Wahl, die die Seite nicht verlässt, ist ein `Dialog`, kein `NavigationState`**
@@ -263,9 +266,13 @@ Hergang, Textwahrheits-Entscheidungen und Tests: `reference/typ-seite.md`.
   Größe wie der Knopf** (`TypAbschnittLogik.fehltMuster` = Chips MIT dem Text im „+"-Feld).
 - **WAS ein Sonderfall-Kasten sagt, entscheidet EINE Funktion: `ShiftDefinitionTexte.sonderfall()`**;
   ein ausgeschalteter Typ hat keinen Kasten, Krank und Ignorieren haben keine Karte „Wecker".
-- **Kein Text am Typ verspricht, was der Typ (noch) nicht steuert**: seit Etappe 3 stehen Dimmen und
-  „Nicht stören" am Typ, Licht hängt bis Etappe 4 an Regeln; ein stummer Wecker startet kein Licht.
-  **Wer Etappe 4 baut, tauscht die vorgemerkten Sätze** (Liste in `reference/typ-seite.md`).
+- **Kein Text am Typ verspricht, was der Typ nicht steuert** — und keiner verschweigt, was er steuert:
+  Dimmen, „Nicht stören" (Etappe 3) und Licht (Etappe 4) stehen am Typ, ein stummer Wecker startet Licht.
+- **Die Karte „Licht (Hue)" speichert SOFORT, nie über den Entwurf** (#254, `LichtAbschnitt.kt`); die
+  Rückfrage „Verwerfen?" nennt deshalb schon Gespeichertes. Bei Krank und Ignorieren steht sie nur, wenn
+  der gespeicherte Typ Regeln trägt (`LichtAbschnittLogik.zeigtAbschnitt`, EIN Prädikat).
+- **Texte zur Ruf-Abfrage nennen „ab 18 Uhr am Vortag" und die Erinnerung** (#276, sieben Orte,
+  `RufVortagTexteTest`); wer einen Satz ändert, prüft, ob die Probewörter der Tests noch darin stehen.
 - **Die Karte „So läuft ein Tag" ist nur Verdrahtung** der Adapter aus `tagesleiste/` und zeigt nur,
   was zur Laufzeit wirklich passiert: ein ausgeschalteter Typ hat keinen Ablauf, Tageslicht-
   Bedingungen werden übergeben. Weckzeit/Wecker/Kategorie, Dimmen und „Nicht stören" kommen aus dem

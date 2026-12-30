@@ -15,7 +15,7 @@ das baut man dieselbe Falle in neuer Form nach.
 ## Hergang und Belege
 
 - `reference/persistenz.md` — DataStore-Degradation, Direct-Boot-Spiegel, Reihenfolge von catch und map,
-  Speicherform und Migration der Typ-Einstellungen (Umbau Etappe 3)
+  Speicherform und Migration der Typ-Einstellungen (Umbau Etappe 3 und 4)
 - `reference/auth-und-token.md` — Token-Rotation, Verlust-Signal, Abmelden
 - `reference/fehlerbehandlung.md` — SafeExecutor, CancellationException, Fehlerklassifizierung
 - `reference/geraetewechsel-und-export.md` — DeviceLocalFlagsGuard, Export/Import-Filter
@@ -192,6 +192,15 @@ das baut man dieselbe Falle in neuer Form nach.
 - **„Kein Token vorhanden" landet als `UnknownError` im Log — und das umzubiegen wäre ein Fehler.**
   Eine Abbildung auf `AuthenticationError` würde `invalidateTokenIfRejectedByGoogle()` (nur für 401
   gedacht) ohne Anlass den GMS-Cache leeren lassen. Das Verhalten selbst ist korrekt.
+
+- **Wer einen TEIL der Schicht-Konfiguration ändert, nimmt `updateShiftConfig(transform)`** (#250): eine
+  Transaktion, strikt dekodiert, gesperrt oder unlesbar = Fehlschlag ohne Schreiben. Lesen, Kopieren,
+  Speichern überschreibt einen gleichzeitigen Schreiber (noch so: `ShiftUseCase`, `TypModellMigration`,
+  #259). Schreiber VERWERFEN den Lese-Cache, sie setzen ihn nie; `edit` veröffentlicht, bevor es
+  zurückkehrt (#264).
+- **`TypModellMigration` hat zwei unabhängige Schritte** (Dimmen/DND `modellStufe`, Licht `lichtStufe`).
+  Eine Übersetzung bekommt ihren Altbestand STRIKT gelesen: eine zu „leer" degradierte Störung setzte
+  die Stufe endgültig. Beim Import gilt die Reihenfolge Werte → Migration → Ziel-Abgleich → Hue-Planung.
 
 ## Tageslicht-Ort (#140) — Kurzregeln
 

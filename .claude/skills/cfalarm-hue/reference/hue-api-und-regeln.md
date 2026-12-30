@@ -21,13 +21,13 @@
 - Auf der Bridge liegen fremde Zeitpläne
 - `autoOffTargetsOf()` filtert bewusst NICHT nach Schichtnamen
 - `HueLightAction.targetId` ist BRIDGE-LOKAL — der Anker über Geräte hinweg ist `targetName`
-- `UNIVERSAL_SHIFT_PATTERN = "ALL"` ist seit v1.24.0 über den Regel-Editor erreichbar
+- `UNIVERSAL_SHIFT_PATTERN = "ALL"` war von v1.24.0 bis 1.59 über den Regel-Editor erreichbar
 - `HueBridgeConnectionManager.initialize()` muss idempotent bleiben
 - `Result<RuleValidationResult>` hat zwei Ebenen
 - `MIN_RULE_NAME_LENGTH = 1`, nicht mehr
 - „Bridge eingerichtet" und „Bridge verbunden" sind zwei Fragen
 - `HueSmartScheduler.getInstance()` veröffentlicht `INSTANCE` erst NACH `initialize()`
-- Regel speichern navigiert sofort weg
+- Regel speichern navigierte bis 1.59 sofort weg
 - Szenen: was am 25.08.2026 an der echten Bridge gemessen wurde
 - Die Licht-Spur der Tagesleiste (#195, Umbau Schichttyp)
 
@@ -207,17 +207,10 @@
   (`HUE_EXECUTION_BUDGET_MS`, 45 s; Hergang im Skill `cfalarm-wecker-und-boot`). Am Emulator gegen die echte Bridge belegt (14.08.2026): ID künstlich verbogen →
   „Deckenlampe" landete auf **Lampe 4**, nicht auf der gleichnamigen **Gruppe 10**; Bridge offline
   → Bestand unangetastet, keine Markierung.
-- **`UNIVERSAL_SHIFT_PATTERN = "ALL"` ist seit v1.24.0 über den Regel-Editor erreichbar**
-  (Eintrag „Alle Schichten" in `ShiftPatternCard`). Davor wertete der UseCase das Muster zwar aus,
-  aber keine Oberfläche konnte es setzen — ein funktionierender Codepfad ohne Zugang. Drei Dinge
-  hängen zusammen und dürfen nicht auseinanderlaufen: die UI referenziert die **Konstante**
-  (`internal`, in der Companion von `HueRuleUseCase`) statt ein eigenes `"ALL"`-Literal zu führen;
-  der Rücklesepfad erkennt sie mit **demselben Maßstab** wie `findApplicableRules`
-  (`equals(..., ignoreCase = true)`) — sonst zeigt eine gespeicherte Universal-Regel beim
-  Wiederöffnen „nichts ausgewählt" und der nächste Speichervorgang überschreibt sie unbemerkt mit
-  einem Schichtnamen; und Regel-Liste wie Vorschau zeigen „Alle Schichten" statt des rohen
-  Sentinels. Das **Matching selbst bleibt unverändert** — der Editor wurde erreichbar gemacht,
-  nicht die Erkennung gelockert.
+- **`UNIVERSAL_SHIFT_PATTERN = "ALL"` war von v1.24.0 bis 1.59 über den Regel-Editor erreichbar**
+  (historisch; Eintrag und Anzeige „Alle Schichten" sind mit #255 entfallen). Die Laufzeit wertet das
+  Muster weiter aus (`findApplicableRules`, `ignoreCase`), solange der Altbestand liegt (bis Etappe 9);
+  die Übernahme macht daraus je Typ eine Kopie. Siehe `licht-am-typ.md`.
 - **`HueBridgeConnectionManager.initialize()` muss idempotent bleiben.** Zwei Aufrufer ohne
   feststehende Reihenfolge: `CFAlarmApplication.initializeApp()` (asynchron im applicationScope)
   und `HueBridgeRepository.init` (Hauptthread, sobald Hilt das HueViewModel baut). Ohne Wächter
@@ -241,11 +234,9 @@
   Singleton zurück, das `getInstance()` für den ganzen Prozess kommentarlos weiter herausgab —
   jeder WorkManager-Zugriff darauf scheiterte, heilbar nur durch Prozess-Neustart. Dieselbe
   Fehlerklasse wie `cleanup()` auf Prozess-Singletons.
-- **Regel speichern navigiert sofort weg** (`HueRuleConfigScreen`: `createRule()` ist
-  fire-and-forget, `onSaveComplete()` folgt unmittelbar). Ein Fehler landet dadurch erst auf dem
-  `HueSettingsScreen` statt im Formular. Seit v1.10.4 kann die Validierung tatsächlich ablehnen —
-  bisher nur theoretisch, weil die UI-Validierung dieselben Bedingungen vorher abfängt. Wird das
-  je unangenehm: auf das Result warten, bevor navigiert wird.
+- **Regel speichern navigierte bis 1.59 sofort weg** (historisch): `createRule()` lief ohne Warten, ein
+  Fehler landete auf dem `HueSettingsScreen`. Seit #252 wartet der Editor auf das Ergebnis und bleibt
+  bei einem Fehlschlag offen (`speichereRegelAmTyp`).
 
 - **Der Import-Pfad des Ziel-Abgleichs ist am Gerät belegt** (14.08.2026,
   `ConfigBackupUseCase.reconcileImportedHueTargets()` — vorher nur durch Unit-Tests gedeckt):
@@ -325,10 +316,9 @@ Feld faellt in aelteren Versionen still weg.
 `licht(eingabe, LichtEinstellungen, vorlaufMinuten)` in `tagesleiste/TagesleisteLicht.kt` zeigt auf
 der Typ-Seite, wann Licht an ist (Einheit der Leiste: Skill `cfalarm-kalender-und-schichten`).
 
-- **Bedingungen wie im Betrieb:** kein Licht bei stillem Wecker, Wecker aus, ohne `weckpunktMin()`
+- **Bedingungen wie im Betrieb:** Licht auch bei stummem Wecker (seit #251), keins bei Wecker aus, ohne `weckpunktMin()`
   (Krank, Ignorieren, ungültige Weckzeit) und ohne eingerichtete Bridge (`hasStoredBridge`, nicht
-  „verbunden"). Regelwahl `enabled && passtAufSchicht(Typname)` — eigene UND „ALL" feuern
-  gemeinsam —, mit `TageslichtAmMustertag` zusätzlich `laeuftBeiTageslicht` am Wecktag des
+  „verbunden"). Regelwahl `enabled && passtAufSchicht(Typname)` über die Regeln am Typ (seit #253), mit `TageslichtAmMustertag` zusätzlich `laeuftBeiTageslicht` am Wecktag des
   Weckpunkts (er kann am Vortag liegen; ohne Standort wird die Bedingung nicht behauptet).
 - **Spuren:** Beginn = Weckpunkt minus `getPreAlarmSunriseLeadMinutes` (die längste „vor dem
   Wecker"-Rampe; die Funktion wird dem Adapter hereingereicht, der Test bindet den echten

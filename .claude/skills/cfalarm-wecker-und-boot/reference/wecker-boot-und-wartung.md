@@ -48,6 +48,7 @@
 - `AlarmMaintenanceService.start()` fängt den abgelehnten Vordergrund-Start selbst — nicht die
 - Die zwei Abgleiche nach „TimeOffice öffnen" (Slots 8804/8805) sind EINMALIG und kein zweiter
 - Treffer ohne Wecker und Wecker ohne Termin (Umbau Schichttyp, Etappe 1; eigener Abschnitt unten)
+- Stummer Wecker startet das Licht (Umbau Etappe 4, 1.60.0)
 
 ---
 
@@ -822,3 +823,13 @@ Kandidat keinen Alarm hat, steht in `SyncKandidat.ohneWecker` (`OhneWecker`), nu
   einführt, prüft ihn gegen jeden Löschzweig, der über Kennung oder Weckpunkt mit der
   Kalenderlesung vergleicht (Delta-Sync UND Boot-Validierung), gegen die Meldungen von
   `syncAlarms()` und gegen jede Anzeige, die aus `shiftName` auf Typ-Wirkungen schließt.
+
+## Stummer Wecker startet das Licht (Umbau Etappe 4, 1.60.0)
+
+- **„Stille Schicht gated NUR die Wecker-AUSLÖSUNG“ heißt seit #251: Ton, Vibration, Vollbild und
+  Wecker-Notification bleiben aus, das Licht nicht. Die Neubewertung von Dimmer/DND nach dem Wecker
+  (`ZeitkettenArmierer.armiere("WECKER AUSGELOEST")`) bleibt beim stillen Wecker weiter aus.** Hergang:
+  Das Issue ändert nur das Licht; der stille Wecker beendet das Dimm-Fenster über seine Schichtspanne
+  (Kommentar an `GeklingelteWeckzeiten.merke`). Die Verzweigung steckt jetzt in der reinen Funktion
+  `fuehreWeckvorgangAus` mit Lambdas (Muster `starteWeckerMitNotausgang`) und ist damit erstmals ohne
+  Android-Kontext getestet. (#251)

@@ -23,6 +23,8 @@
 - Etappe 3: „Weitere Optionen" (#224, #238)
 - Etappe 3: die feste Zeile schreibt sofort (#223, #238)
 - Etappe 3: Geräte-Einstellungen und Menü (#225, #226)
+- Licht am Typ und Hue-Bereich (Umbau Etappe 4, 1.60.0)
+- Ruf-Abfrage auf der Leiste ab 18 Uhr am Vortag (Umbau Etappe 5, 1.61.0)
 
 ## Navigation: Gate-`BackHandler`, fünf Stellen je Zustand, Dialog statt Zustand (#187, #188, #191)
 
@@ -38,7 +40,7 @@
   kompiliert und landet still auf der Übersicht — die einzige der Stellen, die kein Compiler fängt;
   es fängt sie nur `NavigationViewModelTest` („Zurueck aus der Typ-Seite …", am 17.10.2026 rot
   belegt: Zweig auf `MainContent(HOME)` umgelenkt → 2 von 35 Tests rot). Seit #191 sind es FÜNF
-  Stellen: Zustand, Aktion, `rueckwegZiel`, Zweig in `MainScreen` und `imTypBereich` in `MainScreen`
+  Stellen: Zustand, Aktion, `rueckwegZiel`, Zweig in `MainScreen` und `NavigationState.imTypBereich()` (seit #252 in `NavigationState.kt`)
   (sonst springt der Scroll-Stand der Typ-Liste beim Öffnen der Seite nach oben). Ein Test, der den
   `rueckwegZiel`-Zweig prüft, nimmt einen Tab ungleich der Vorgabe (WECKER), sonst fiele das
   Fehlen nicht auf.
@@ -48,8 +50,8 @@
   `rueckwegZiel` und den Gate-Handler der Seite mitbedenken müssen.
 - **Zurück aus „„<Name>" öffnen" (feste Seite) führt in die Typ-Liste, nicht zurück zur festen
   Seite:** „öffnen" ist `navigateToTypSeite(id, returnToTab)`, eine gewöhnliche Typ-Seite; ein
-  Rückweg zur festen Seite bräuchte ein Feld im `TypSeite`-Zustand (wie `cameFromSettingsList` bei
-  den Regel-Editoren) und wurde bewusst nicht gebaut — der Dialog davor schloss sich beim Öffnen
+  Rückweg zur festen Seite bräuchte ein Feld im `TypSeite`-Zustand (wie `zurueckZu` beim
+  Regel-Editor) und wurde bewusst nicht gebaut — der Dialog davor schloss sich beim Öffnen
   ebenso. Tests: `NavigationViewModelTest` („Zurueck aus der festen Seite …", „Typ oeffnen von der
   festen Seite …").
 
@@ -230,7 +232,7 @@ Hue, Persistenz); es gibt dort keine zweite Fenster-, Licht- oder Dienstzeit-Log
 4. **„Ändere unten den Wecker – die Leiste rechnet sofort mit." steht nur, wo darunter die Karte
    „Wecker" steht** (`WeckerAbschnittLogik.zeigtWeckerKarte`).
 5. **Der Link „Im Bereich „Wecker" über die ganze Woche ansehen" verlässt die Seite wie Zurück** und
-   fragt bei ungespeicherten Änderungen mit demselben Gate (`rueckfrageZurWoche` wählt nur Text und
+   fragt bei ungespeicherten Änderungen mit demselben Gate (`rueckfrageZiel` wählt nur Text und
    Ziel); Ziel ist `navigateToMainWithTab(MainTab.WECKER)`, kein neuer `NavigationState`.
 6. **Ein Hinweis der Leiste nennt bei einem noch nicht angelegten Typ den TYP als Ursache, nie den
    Kalender** (`TagesleisteAnzeige.typNochNichtAngelegt`, `TagesleisteTexte.leistenHinweis`): „Im
@@ -257,26 +259,20 @@ zwölf Mutationen in einer eigenen Worktree-Kopie, jede rot).
 
 ## Textwahrheit statt Prototyp-Wortlaut — und die vorgemerkten Satztausche
 
-Gegen den Code geprüft, Festlegungen des Betreuers in den Issues. **Die mit „Etappe" markierten Sätze
-tauscht, wer die Etappe baut** — sonst lügt der Text in die andere Richtung.
+Gegen den Code geprüft, Festlegungen des Betreuers in den Issues. **Vorgemerkte Sätze
+tauscht, wer die Etappe baut** — sonst lügt der Text in die andere Richtung. Etappe 4 (Licht) ist
+getauscht, bis auf den Kasten „Ohne Kalendereintrag".
 
-- **„Stummer Wecker"** sagt „Eine Hue-Lichtregel startet dann nicht" (Prototyp und SPEC 3.3
-  versprechen einen Lichtwecker; heute überspringen `AlarmReceiver` und `HueSmartScheduler` bei
-  stiller Schicht jede Hue-Regel). **Etappe 4 (E8) tauscht den Satz**, wenn Hue stillen Weckern folgt.
+- **„Stummer Wecker"** sagt seit #251 „Kein Ton, keine Vibration, kein Vollbild. Licht, Dimmer und
+  „Nicht stören" richten sich trotzdem nach der Weckzeit – ein Lichtwecker." (vorher: Lichtregel startet
+  nicht).
 - **Kasten „Ohne Kalendereintrag"** sagt seit #223 „Wecker, Dimmen und „Nicht stören" kommen dann
-  vom Typ „X"." (Prototyp: dazu Licht). **Etappe 4 ergänzt Licht.** Der Satz zu freigegebenen Tagen
+  vom Typ „X"." (Prototyp: dazu Licht; der Text nennt es Stand
+  30.12.2026 noch nicht). Der Satz zu freigegebenen Tagen
   in `OhneEintragTexte.ERKLAERUNG` nennt bewusst nur Dimmen und „Nicht stören": `tageOhneEintrag`
   stellt an freigegebenen Tagen keinen Wecker „wie <Typ>".
-- **Einordnen-Hinweis** (`EinordnenTexte.KATEGORIE_HINWEIS`) lautet seit #220 „Die Kategorie sortiert
-  nur. Wecker, Dimmen und „Nicht stören" stellst du danach am Typ selbst ein." — noch ohne Licht.
-  **Etappe 4 tauscht den Satz** (dann der Satz der Vorlage, SPEC 3.2). `SchichttypTexteTest` hält
-  „Wecker, Dimmen, „Nicht stören" ja, Licht nein" fest (bewusst umgestellt, kein Kerntest).
-- **Kein Kasten verspricht Licht** (heute überspringt der `AlarmReceiver` bei stummem Wecker jede
-  Hue-Regel). **Etappe 4 tauscht den Satz.**
-- **Urlaub-Beschreibung ohne „und Dimmer":** Grund war, dass der Dimmer bis Etappe 3 an Regeln hing
-  und „Wecker aus" ihn nicht wegnahm. Seit Etappe 3 hat der Urlaub-Typ eigene Fenster; der Satz
-  (`TypTexte.kategorieBeschreibung`) und sein Code-Kommentar sind noch nicht nachgezogen (Stand
-  28.11.2026).
+- **Einordnen-Hinweis** (`EinordnenTexte.KATEGORIE_HINWEIS`) nennt seit #256 auch Licht, wie die Vorlage
+  (SPEC 3.2); `SchichttypTexteTest` hält den vollen Wortlaut.
 - **Ruf-Kasten:** übernimmt ein nachgetragener Dienst den Tag, entfällt nur der WECKER des Rufs (#172);
   seine Spanne bleibt. Der Prototyp sagt „dessen Wecker und Einstellungen" — Dimmer und DND des
   Ruf-Typs wirken heute weiter, deshalb nur „die Wecker-Einstellung dieses Dienstes".
@@ -405,3 +401,51 @@ damit tut.
   `GeraeteDimmenNichtStoerenTest`).
 - **Der Dimmer-Bereich ist weg (#226):** Menü und Rückwege im Abschnitt Navigation der `SKILL.md`
   und in `reference/navigation.md`.
+
+## Licht am Typ und Hue-Bereich (Umbau Etappe 4, 1.60.0)
+
+- **Die Karte „Licht (Hue)“ der Typ-Seite (`ui/screens/typ/LichtAbschnitt.kt`) liest die Regeln am
+  GESPEICHERTEN Typ und schreibt sofort über `HueViewModel` (`updateRule`, `deleteRule`) - nie über den
+  Entwurf. Der Schalter speichert `LichtAbschnittLogik.geschaltet` (`enabled` UND `shiftPattern` =
+  gespeicherter Typname): ohne den Namen lehnt `TypLichtSchreiben` eine migrierte Kopie ("ALL") ab oder
+  zieht die Regel an einen anderen Typ. Bedienbar ist eine Zeile nur, wenn
+  `TypLichtSchreiben.zielTyp`/`traeger` genau diesen Typ treffen (verdeckter gleichnamiger Typ: gesperrt
+  mit Grund). Die Typ-Seite zeigt `HueUiState.error` in der Karte; `MainScreen` räumt ihn beim Betreten
+  und Verlassen der Seite. `LichtAbschnittLogik.HOECHSTZAHL` spiegelt das private `MAX_RULES_PER_SHIFT`
+  (Test legt am echten Use-Case bis zur Grenze an).** **Die Rückfrage „Verwerfen?“ nennt schon
+  Gespeichertes (`TypSeiteTexte.mitLichtHinweis`), und der Name eines Schalters trägt kein Zustandswort
+  (an/aus sagt TalkBack selbst).** Hergang: #254, Test `LichtAbschnittTest`, drei Mutationen je rot.
+  (#254)
+- `rueckfrageZurWoche` entfällt (Ersatz: `rueckfrageZiel` vom Typ `VerlassenNach` in `TypSeite.kt`): die
+  Rückfrage „Verwerfen?“ kennt drei Ziele - Typ-Liste, Bereich „Wecker“ und Bereich „Philips Hue“.
+  Hergang: Die Karte „Licht“ führt ohne Bridge in den Hue-Bereich und verlässt die Seite damit wie der
+  Wecker-Link (`reference/typ-seite.md`, Absatz zum Gate). (#254)
+- **Die Typ-Seite zeigt die Karte „Licht (Hue)“ bei Krank und Ignorieren nur, wenn der GESPEICHERTE Typ
+  Lichtregeln trägt (nie bei der Neuanlage): ausgegraut, nicht schaltbar, ohne „+“, „×“ möglich, eigener
+  Fuß `LichtFuss.KATEGORIE_WECKT_NICHT`. Ob die Karte steht und ob die Seite die Bridge-Ziele abfragt,
+  sagt EIN Prädikat `LichtAbschnittLogik.zeigtAbschnitt(kategorie, definition, neu)` (Kategorie aus dem
+  Entwurf). Dimmen und „Nicht stören“ bleiben dort ausgeblendet.** Hergang: Mit der Regel-Liste fiel der
+  einzige Ort für solche Regeln (Migration, Kategoriewechsel) weg; gezählt und in der Warnkarte genannt
+  waren sie weiter (Betreuer-Entscheidung Runde 2, Test `LichtAbschnittTest`). (#255)
+- **Einordnen-Hinweis (`EinordnenTexte.KATEGORIE_HINWEIS`), Untertitel von „Schichttypen einrichten“
+  (`SCHICHTTYPEN_UNTERTITEL` in `SettingsTabContent.kt`) und die Urlaub-Beschreibung stehen jetzt wie in
+  der Vorlage (mit „Licht“ bzw. „und Dimmer“); `SchichttypTexteTest` hält alle drei im vollen
+  Wortlaut.** Hergang: Seit Etappe 3 steht das Dimmen am Typ, seit #254 das Licht; die Urlaub-Zeile kam
+  als Nachtrag ins Issue (#230). (#256)
+
+## Ruf-Abfrage auf der Leiste ab 18 Uhr am Vortag (Umbau Etappe 5, 1.61.0)
+
+- **Die Tagesleiste zeigt die Ruf-Abfrage ab 18:00 am Vortag: `tagesleiste()` legt bei Rufbereitschaft
+  mit Dienstzeit den Balken „Ruf-Abfrage“ von Minute 0 (`VORTAG_BEGINN_MIN`, der linke Rand) bis zum
+  Ende der Dienstzeit; `rufAbfragen` ist das Vortagsraster (0, 60 … bis ausschließlich Beginn) plus das
+  Raster ab Beginn – dieselbe Folge wie `RufbereitschaftAbfrage.naechsteAbfrage` (#272), und
+  `TagesleisteTest` hält beide gegeneinander (`folgeDerKette` startet vor 18:00 am Vortag). Ereignisse
+  bei Minute 0 („Vortag 18:00“): „Rufbereitschaft: Kalender wird ab jetzt stündlich geprüft“ (ersetzt
+  das An-Ereignis am Beginn) und „Erinnerung: TimeOffice kurz öffnen“; „Stündliche Prüfung endet“
+  bleibt. Ohne Dienstzeit und bei anderen Kategorien gibt es weder Spur noch Erinnerung.** Bewusste
+  Abweichung vom Prototyp (`Main.dc.html` Zeile 919 zeichnet die Spur nur über die Spanne; SPEC E13).
+  Hergang: #273, Test `TagesleisteTest` („Rufbereitschaft fragt ab 18 Uhr am Vortag ab …“, ohne die
+  Änderung rot: Balken ab 780 statt 0, keine Erinnerung); die Literale der Tests „das Ruf-Raster gleicht
+  der Folge aus naechsteAbfrage“ (38 statt 10 Punkte) und „das Ende selbst gehoert nicht mehr zum
+  Raster“ (0..2100 statt 1680..2100) änderten sich bewusst, weil die Leiste jetzt die Vortagstermine
+  zeigt. (#273)

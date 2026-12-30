@@ -18,6 +18,7 @@
 - Anzeigegröße 320 dp ist die reale untere Grenze
 - Wahrheit der Anzeige (Prüfrunde 8): Master-Pause sichtbar machen, Meldeweg im richtigen Zustand,
   kein `SnackbarDuration.Indefinite`, Handlungsrichtung, kein Default für `masterPausePaused`
+- Texte aus Umbau Etappe 4 und 5
 
 - **Der Akku-Onboarding-Screen darf keine Einstellungen versprechen.** `MainScreen` feuert
   `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` mit `package:`-Data — das ist Androids
@@ -214,3 +215,37 @@ falschen Zustand, am falschen Ort, in der falschen Richtung oder gar nicht geren
   **Vor dem Einbauen einer Diagnose-Anzeige pruefen, ob ihr Ergebnis den Nutzer je erreicht** -
   im RELEASE-Build, nicht im Debug-Build.
 
+## Texte aus Umbau Etappe 4 und 5
+
+- **Die Karte „Übernahme gescheitert“ im System-Status wählt Titel und Text über
+  `typMigrationKartentext(schritt)`, ein `when` über `TypModellMigration.Schritt` ohne `else`: ein neuer
+  Schritt braucht einen eigenen Text. Scheitern beide Schritte, nennt sie den ersten (akzeptiert,
+  unvollständig, aber nicht falsch).** Hergang: Bis #248 zeigte sie fest „Dimmen und „Nicht stören“
+  nicht übernommen“, auch bei einem reinen Licht-Fehler, bei dem beides übernommen war (Test
+  `TypMigrationKarteTest`, Wortlaut als Literal). (#248)
+- **`NoShiftReasonTest` verlangt in `strings.xml` mindestens eine Zeile mit „Schichttypen einrichten“,
+  und JEDE solche Zeile muss auch „Einstellungen“ nennen. Ein Knopf, der dieselbe Liste öffnet, heißt
+  deshalb anders („Schichttypen öffnen“).** Hergang: In #255 war die einzige bisherige Zeile
+  (`hue_shift_none_body`) mit dem Editor ohne Typ entfallen; der erste Entwurf mit dem Zeilennamen als
+  Knopftext war rot. (#255)
+- **Jeder Nutzertext zur stündlichen Rufbereitschafts-Abfrage nennt, dass sie 18:00 am Vortag beginnt
+  und dass um 18 Uhr die Erinnerung „TimeOffice kurz öffnen“ kommt; „Dienst fällt aus“ sagt, dass beides
+  entfällt** (SPEC E13, Code: `RufbereitschaftAbfrage.vortagsAnker`, `RufVortagErinnerung`,
+  `FreieTageStore.filtereSpannen`). Sieben Orte, ein Test (`RufVortagTexteTest`, je Ort eine Prüfung
+  plus eine, die die 18 Uhr gegen `vortagsAnker` hält, damit der Text nicht von der Uhrzeit im Code
+  abkommt): `ABGLEICH_RHYTHMUS_TEXT` und die neue Konstante `RUF_ABFRAGE_HINTERGRUND_TEXT` (beide
+  `StatusTabContent.kt`), `ShiftDefinitionTexte.RUFBEREITSCHAFT_HINWEIS` und `SONDERFALL_RUF_PRUEFUNG`
+  (`TypTexte.kt`), `RUFBEREITSCHAFT_BESCHREIBUNG` und `DIENST_FAELLT_AUS_ERKLAERUNG` (`WeckerTexte.kt`),
+  `ShiftConfigTexte.RUF_SYMBOL` (die contentDescription am Symbol der Typ-Liste, vorher fest im
+  Composable). Das Kärtchen „stündliche Kalender-Abfrage“ bleibt (kurz und weiter wahr). **Der Kasten
+  „Sonderfall Rufbereitschaft“ darf weder „Einstellungen“ noch „spätestens“ enthalten und muss „nicht
+  von selbst melden“ und „Die stündliche Prüfung und das Ende von „Nicht stören“ bleiben“ behalten**
+  (`ShiftDefinitionTexteTest`): wer ihn umformuliert, trifft sonst einen Test außerhalb seiner
+  Dateiliste. **Bewusste Testanpassung:** `UeberspringenKlingelnderWeckerTest` hielt „Rufdienst-Abfrage
+  entfällt“ fest und enthielt eine Umlaut-Probe über „entfällt“/„fällt“, die der neue Satz („… und die
+  Erinnerung am Vortag entfallen“) still entwertet hätte; sie prüft jetzt „zählt“ und „stören“. Ein
+  Satzwechsel kann eine Probe so lautlos aushöhlen: die Probewörter müssen weiter im Text stehen. Die
+  Website (`docs/*.html`, u. a. `advanced-setup.html` zu „Dienst fällt aus“) zieht Etappe 9 nach.
+  Hergang: #276, Abnahme am 26.12.2026 am Emulator (Status-Tab: die Ruf-Abfrage war dort geplant,
+  „nächste Kalender-Abfrage um 18:00“; Typ-Seite „Abrufdienst“ und Typ-Liste, je normal, 320 dp,
+  Dunkelmodus). (#276)

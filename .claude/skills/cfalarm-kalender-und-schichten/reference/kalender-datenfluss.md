@@ -23,6 +23,7 @@
 - Der allererste Sync (z. B. nach Neuinstallation) flutet nicht
 - Den letzten Kalender abwählen IST eine Löschgrundlage — ein leeres Ladeergebnis nicht
 - Umbau Schichttyp: Weckzeitpunkt, „Ohne Kalendereintrag" und die Dienstzeit der Tagesleiste (eigener Abschnitt am Ende)
+- Ruf-Abfrage ab dem Vorabend (Umbau Etappe 5, 1.61.0)
 
 ---
 
@@ -171,7 +172,7 @@
   genützt, und auch das Laden bei jedem Lauf seit 1.48.0 hilft hier nicht (08:10 lag vor dem
   Eintrag, 14:10 nach der Weckzeit); es fehlten die Läufe dazwischen. Deshalb
   `service/RufbereitschaftAbfrage`: solange eine Spanne mit `ShiftDefinition.isOnCall` läuft, jede
-  volle Stunde ab Spannenbeginn ein exakter Alarm, der den regulären Wartungslauf mit
+  volle Stunde ab Spannenbeginn (seit #272 zusätzlich ab 18:00 am Vortag) ein exakter Alarm, der den regulären Wartungslauf mit
   `forceSync = true` startet (eine Wartungsimplementierung, eigene Kette — Regeln im
   Wecker-Skill). Am 16.09. hätten 09:00, 10:00, 11:00 und 12:00 den Dienst gesehen. Rest-Lücke
   bewusst akzeptiert: ein Abruf weniger als eine Stunde vor der Weckzeit; enger als stündlich
@@ -654,11 +655,19 @@ Skills `cfalarm-dimmer-und-dnd`, `cfalarm-hue`, `cfalarm-persistenz-und-auth`, d
 - Dimmen, „Nicht stören" und Licht kommen als fertige Bereiche herein (`DimBereich`, `DndBereich`,
   `LichtBereich`), unabhängig von `DimRule`/`HueSchedule`; die Blockposition (`dimmer.Blockposition`,
   Vorgabe mittendrin bei Dienst/Ruf, sonst einzeln) filtert nur Dimmen und „Nicht stören".
-- **Das Ruf-Raster ist Beginn + k·1 h, solange vor dem Ende, und steht UNABHÄNGIG neben
-  `RufbereitschaftAbfrage.naechsteAbfrage`** (eigene Kette, nicht angefasst). `TagesleisteTest` ruft
+- **Das Ruf-Raster (18:00 am Vortag + k·1 h bis Beginn, dann Beginn + k·1 h bis Ende, seit #273) ist ein
+  ZWEITER Rechner derselben Folge wie `RufbereitschaftAbfrage.naechsteAbfrage`**; nur der Test hält beide
+  zusammen. `TagesleisteTest` ruft
   `naechsteAbfrage` wiederholt über eine Spanne ab 21:30 auf und vergleicht — bei einer Spanne ab
   voller Stunde fielen „Beginn + k·h" und „Wanduhr-Stunden" zusammen und die Probe wäre leer.
   Tests: `TagesleisteTest`, `DienstzeitTest` (Mutationsprobe 17.10.2026: 22 Mutationen, jede rot;
   „Raster bis einschließlich Ende" fiel zuerst durch, weil ein Ende von 07:00 auf keinem
   Rasterpunkt ab 21:30 liegt — seither prüft ein Test eine Spanne 22:00–06:00, deren Ende AUF dem
   Raster liegt).
+
+## Ruf-Abfrage ab dem Vorabend (Umbau Etappe 5, 1.61.0)
+
+- **Rufbereitschaft heißt für die Kalender-Abfrage: stündlich ab 18:00 am Vortag bis zum Ende der
+  Spanne, nicht erst ab Spannenbeginn.** Hergang: Wecker-Skill, `reference/rufdienst-vorabend.md`.
+  Verschränkte Raster bei Spannen außerhalb voller Stunden (zwei Ruftage ab 21:30 → halbstündlich in der
+  Überlappung) folgen wörtlich aus „der früheste Kandidat gewinnt“ und sind hingenommen. (#272)

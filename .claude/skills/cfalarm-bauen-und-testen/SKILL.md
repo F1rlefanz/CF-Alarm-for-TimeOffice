@@ -96,6 +96,8 @@ das baut man dieselbe Falle in neuer Form nach.
 - **Ein `adb install -r` startet über `MY_PACKAGE_REPLACED` die Wartung, und die führt Migrationen
   schon VOR dem ersten Öffnen aus** (#216). Wer einen Migrationsfehler am Emulator erzwingen will,
   ändert den Store erst NACH dem Install (App per `am force-stop` anhalten, dann umschreiben).
+- **Gerätetest OHNE Verlust der App-Anmeldung** (#275): `assembleDebug assembleDebugAndroidTest`, beide per
+  `adb install -r`, dann `adb shell am instrument -w -e class <Klasse> <Paket>.test/androidx.test.runner.AndroidJUnitRunner`.
 - **Code, der einen `PendingIntent` baut, ist im JVM-Test nur mit `mockConstruction(Intent)` PLUS
   `mockStatic(PendingIntent)` prüfbar** (Vorlage `mitDimmTick` in `DimScheduleUseCaseTest.kt`, #217):
   `Intent.setAction()` liefert im Android-Stub `null`, und Kotlin wirft „setAction(...) must not be null“.

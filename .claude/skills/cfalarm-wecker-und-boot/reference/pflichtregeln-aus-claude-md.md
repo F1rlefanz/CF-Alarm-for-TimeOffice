@@ -75,6 +75,7 @@ betreffen beide Stellen.
 - **Der Schlummer-Read in `AlarmReceiver` MUSS hinter `userUnlocked` gegated sein** — `AlarmPrefs`
   liegt im CE-Storage, ungegatet bleibt der Wecker bei Direct Boot komplett stumm.
 - **Stille Schicht (`isSilent`) gated NUR die Auslösung.** Fail-safe: Lookup-Fehler = NICHT still.
+  Das Licht läuft auch beim stillen Wecker (seit #251).
 - **„Deine Schicht beginnt um" zeigt `AlarmInfo.shiftStartTime`, nicht `triggerTime`.** Unbekannter
   Schichtbeginn (`shiftStartTime <= 0`: manueller Wecker, Tag ohne Kalendereintrag) heißt leeres
   `EXTRA_SHIFT_START_TIME` — die Weckzeit erscheint nie als Schichtbeginn (#183).
@@ -123,7 +124,7 @@ betreffen beide Stellen.
   lässt das Licht an, ohne dass der Auto-Aus-Zeitplan je entsteht.
 - **Die stündliche Rufbereitschafts-Abfrage (`RufbereitschaftAbfrage`) ist eine EIGENE Kette**,
   die nur `AlarmMaintenanceService.start(forceSync = true)` anstößt — kein zweiter Planer der
-  6h-Kette. Quelle ist `ShiftDefinition.isOnCall` (auch für den DND-Cutoff). Hergang im
+  6h-Kette. Sie beginnt um 18:00 am Vortag (#272). Quelle ist `ShiftDefinition.isOnCall` (auch für den DND-Cutoff). Hergang im
   Kalender-Skill.
 
 ## Master-Pause

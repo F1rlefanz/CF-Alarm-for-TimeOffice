@@ -248,7 +248,7 @@ Persistenz-Skill).
   und `DimmFensterFormTest` (Wecker 13:30: nur der Schlaf nach dem Dienst bleibt).
 - **`DndViewModel.shiftNames` und `NachlaufBisHellWahl`** entfallen (beide ohne Aufrufer);
   `tageslichtEreignisName` liegt jetzt in `ui/screens/dimmer/DimTimeControls.kt`.
-  `waehlbareSchichtNamen()` bleibt, sein Verwender ist die Schicht-Auswahl der Hue-Regel.
+  `waehlbareSchichtNamen()` blieb für die Schicht-Auswahl der Hue-Regel und ist mit ihr entfallen (#255).
 - **Tagesleiste (#219):** `DimmerQuelle` und `NichtStoerenQuelle` entfallen, ebenso
   `DimDndEinstellungen.dimEnabled`, `.regeln`, `.ausgenommeneSchichten` und der Parameter
   `regelwahl` von `dimmenUndNichtStoeren`; Ersatz siehe oben.

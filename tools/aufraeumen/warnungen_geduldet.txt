@@ -26,3 +26,34 @@
 # AUSWEG: Beim naechsten ohnehin faelligen Emulator-Durchgang umstellen, den Test dort laufen
 # lassen, danach DIESE ZEILEN LOESCHEN. Nicht stillschweigend stehenlassen.
 createEmptyComposeRule
+
+# ---------------------------------------------------------------------------------------------
+# 30.12.2026 — Material 3 aus Compose BOM 2026.12.00
+#
+# GRUND DER DULDUNG: Die Bibliothek markiert drei Funktionen neu als veraltet; sie arbeiten
+# unveraendert. Der Umstieg des Sliders wechselt auf `SliderState` und beruehrt, WANN ein Wert
+# gespeichert wird (#238) - das gehoert nicht in ein Bibliotheks-Update.
+#
+# AUSWEG: Issue #282, danach diese drei Zeilen loeschen.
+fun Slider(value: Float
+fun ListItem(headlineContent
+fun rememberModalBottomSheetState(
+
+# ---------------------------------------------------------------------------------------------
+# 30.12.2026 — GoogleIdTokenCredential.id (CredentialAuthManager)
+#
+# GRUND DER DULDUNG: Aelter als das Update, nur nie gemeldet (das Gatter las bis 30.12.2026 aus dem
+# Build-Cache). `uniqueId` liefert einen ANDEREN Wert als `id`. Wer ihn tauscht, aendert die
+# Kennung, unter der ein bestehender Nutzer angemeldet ist.
+#
+# AUSWEG: Nur zusammen mit einer Pruefung aller Leser der userId umstellen.
+Use uniqueId for the stable user identifier
+
+# ---------------------------------------------------------------------------------------------
+# 30.12.2026 — MODE_BACKGROUND_ACTIVITY_START_ALLOWED (RufVortagErinnerungSmokeTest)
+#
+# GRUND DER DULDUNG: Nur Testcode; die Konstante tut auf allen unterstuetzten API-Stufen das
+# Richtige, die Nachfolger gibt es erst ab neueren.
+#
+# AUSWEG: Beim naechsten Geraetelauf dieses Tests umstellen.
+MODE_BACKGROUND_ACTIVITY_START_ALLOWED

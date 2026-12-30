@@ -77,8 +77,13 @@ das baut man dieselbe Falle in neuer Form nach.
   **und** einem Emulator; Logcat-Auszüge kommen vom Nutzer.
 - **R8 benennt seit 1.46.0 um (#54).** Stacktraces zeigen `a.b.c(SourceFile:412)`. Rückübersetzen mit
   der mapping.txt DESSELBEN Builds (eingebettet im AAB, CI-Artefakt 90 Tage; zuordnen über „Version:“
-  in `last_crash.txt`): `java -cp <builder-9.4.0.jar> com.android.tools.r8.retrace.Retrace mapping.txt
+  in `last_crash.txt`): `java -cp <builder-9.5.3.jar> com.android.tools.r8.retrace.Retrace mapping.txt
   last_crash.txt` (JAR unter `~/.gradle/caches/modules-2/files-2.1/com.android.tools.build/builder/`).
+- **Nach Bibliotheks- oder AGP-Updates auch `bundleRelease` bauen, nicht nur `assembleRelease`.** Compose 1.13
+  (Kotlin 2.4) bringt Modulnamen mit Doppelpunkt; AGP 9.4.0 scheiterte daran NUR in `buildReleasePreBundle`
+  („Entry name contains invalid characters“, #283, 30.12.2026). Ein `packaging`-Exclude auf `*.kotlin_module`
+  hilft nicht (R8 erzeugt die Dateien neu, gemessen); behoben mit AGP 9.5.3. Nach einem AGP-Wechsel im
+  laufenden Daemon kann „OutOfMemoryError: Metaspace“ kommen: einmal mit frischem Daemon wiederholen.
 - **Kennzahlen lokal:** `python tools/release/r8_kennzahlen.py app/build/outputs/bundle/release/app-release.aab`
   (Play-Sicht: Obfuskation/Optimierung/Shrinking je ≥ 25 % ab 10 MB DEX). 1.46.0: 77,8/77,3/77,8 %, 9,2 MB.
 - **Release-Rauchtest: Bildschirm AUSLESEN, nicht nur „Prozess lebt“ prüfen.** Ein Tap-Rundgang über die

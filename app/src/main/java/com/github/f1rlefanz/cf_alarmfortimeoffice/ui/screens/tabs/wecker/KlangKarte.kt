@@ -242,6 +242,8 @@ private fun WecktonAnstiegAbschnitt(
         )
 
         if (anstieg.aktiv) {
+            // Jede Zeile hat im Prototyp (`.row`, B4) eine Trennlinie darueber.
+            HorizontalDivider()
             AuswahlRow(
                 titel = "Anlaufzeit",
                 beschreibung = "Bis zur vollen Lautstärke",
@@ -252,6 +254,7 @@ private fun WecktonAnstiegAbschnitt(
                 onAuswahl = onSekundenChange
             )
 
+            HorizontalDivider()
             AuswahlRow(
                 titel = "Startlautstärke",
                 beschreibung = "Anteil deiner Alarm-Lautstärke am Anfang",

@@ -67,6 +67,9 @@ class Pruefrunde6BackupSchluesselInventurTest {
         "dnd_policy_block_reminders",
         "dnd_policy_block_system",
         "dnd_shift_excluded_shifts",
+        // Die eigenen Wecker (#286, EigeneWeckerStore): vom Nutzer angelegte Konfiguration, reist mit.
+        // Der Import prueft die Liste streng (ConfigBackup.settings, SettingsBeimLesenGeprueft).
+        "eigene_wecker",
         "hue_schedule_rules",
         "shift_change_notification_enabled",
         "snooze_minutes",
@@ -148,6 +151,21 @@ class Pruefrunde6BackupSchluesselInventurTest {
             key in alleSchluesselImBaum())
         assertFalse("'$key' ist Laufzeitzustand und darf nie exportiert werden",
             ConfigBackupFilter.isExportable(key))
+    }
+
+    /**
+     * Die eigenen Wecker (#286) sind Konfiguration und gehen in den Export. Die Inventur muss den
+     * Schluessel FINDEN (Literal in `EigeneWeckerStore`) und er muss exportierbar sein - beides
+     * zusammen, sonst prueft der Test oben ihn gar nicht.
+     */
+    @Test
+    fun `die eigenen Wecker sind inventarisiert und werden exportiert`() {
+        val key = "eigene_wecker"
+        assertTrue("'$key' muss als Literal deklariert sein, sonst sieht die Inventur ihn nicht",
+            key in alleSchluesselImBaum())
+        assertTrue("'$key' ist Konfiguration und gehoert in den Export",
+            ConfigBackupFilter.isExportable(key))
+        assertTrue(key in bewusstExportierbar)
     }
 
     /**

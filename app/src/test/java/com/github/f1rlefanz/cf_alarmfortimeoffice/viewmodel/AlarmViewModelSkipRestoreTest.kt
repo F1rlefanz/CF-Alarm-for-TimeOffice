@@ -66,10 +66,10 @@ class AlarmViewModelSkipRestoreTest {
     }
 
     /**
-     * #287: der Weg, einen verlorenen manuellen Wecker neu anzulegen, fuehrt ueber den Bereich
-     * "Wecker" und dessen Karte "Manueller Wecker" - die Uebersicht hat seit Etappe 6 keinen
-     * Knopf "Manueller Alarm" mehr. Ein Hinweis auf einen Knopf, den es nicht gibt, ist "angezeigt,
-     * gibt es nicht".
+     * #287 (Festlegung des Betreuers): die Meldungen nennen den Weg ueber den Bereich "Wecker" und
+     * dessen Karte "Manueller Wecker" - der feste Ort des manuellen Weckers im neuen Modell
+     * (SPEC E10). Der Knopf "Manueller Alarm" der Uebersicht steht in der SPEC (3.5) nicht mehr;
+     * er bleibt bis Etappe 7, die Meldung soll aber nicht auf einen Knopf zeigen, der geht.
      */
     private fun assertNeuAnlegenWeg(hinweis: String?) {
         assertTrue(

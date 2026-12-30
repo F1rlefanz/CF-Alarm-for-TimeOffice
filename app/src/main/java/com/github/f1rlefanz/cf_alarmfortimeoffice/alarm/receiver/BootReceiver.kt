@@ -729,7 +729,7 @@ class BootReceiver : BroadcastReceiver() {
                                 terminChecksum = currentEvent?.let { calculateEventChecksum(it) },
                                 weckpunkte = weckpunkte,
                                 alarmSchichtBeginn = alarm.shiftStartTime.takeIf { it > 0 } ?: alarm.triggerTime,
-                                abrufHorizontEnde = fetchOutcome?.horizontEnde
+                                abrufHorizontEnde = fetchOutcome.horizontEnde
                             )
                         }
 

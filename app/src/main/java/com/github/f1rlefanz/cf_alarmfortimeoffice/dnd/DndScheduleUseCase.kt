@@ -26,6 +26,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.TypNichtStoeren
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
+import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpanStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.ExakteAlarme
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -288,7 +289,7 @@ class DndScheduleUseCase @Inject constructor(
             return WindowSet(emptyList(), alarmReadFailed = false, anySourceEnabled = false)
         }
 
-        val out = mutableListOf<DndFenster>()
+        var folgtDemDimmer: List<LongRange> = emptyList()
         var alarmReadFailed = false
 
         if (schalter.irgendeinSolangeGedimmt) {
@@ -307,7 +308,7 @@ class DndScheduleUseCase @Inject constructor(
                 mitWeckzeitNachlauf = false,
                 nurTage = schalter::solangeGedimmt
             )
-            out += preview.intervals.map { DndFenster(it.range, DndQuelle.FOLGT_DIMMER) }
+            folgtDemDimmer = preview.intervals.map { it.range }
             if (preview.alarmReadFailed) alarmReadFailed = true
         }
 
@@ -335,47 +336,13 @@ class DndScheduleUseCase @Inject constructor(
             emptyList()
         }
 
-        if (schalter.irgendeinWaehrendEintrag) {
-            // "Waehrend des Kalendereintrags" am Typ ersetzt den globalen Schalter UND die
-            // Ausnahmenliste (`dnd_during_shift_enabled`, `dnd_shift_excluded_shifts` werden nicht
-            // mehr gelesen): eine Spanne zaehlt nur, wenn ihr Typ den Schalter an hat.
-            val slots = spans.map {
-                DndShiftSpanResolver.AlarmSlot(it.shiftName, it.startTime, it.endTime)
-            }
-            out += DndShiftSpanResolver.buildShiftSpans(slots, schalter::waehrendEintrag)
-                .map { DndFenster(it, DndQuelle.DIENSTZEIT) }
-        }
-
-        if (schalter.hatRufTyp && out.isNotEmpty()) {
-            // "Endet spaetestens um" JE Rufbereitschafts-Typ ersetzt `dnd_oncall_cutoff_min`. Jeder
-            // Cutoff kappt weiter JEDES Fenster beider Schalter, das ihn echt enthaelt - erst je
-            // Fenster kappen, dann (im Aktiv-Test) vereinen. Der Anker ist der Beginn der Spanne
-            // (`shiftStartTime`), nicht die Weckzeit.
-            val cutoffSlots = spans.map {
-                DndOnCallCutoffResolver.AlarmSlot(it.shiftName, it.startTime)
-            }
-            val cutoffs = DndOnCallCutoffResolver.cutoffInstants(
-                cutoffSlots, schalter::rufCutoffMinuten, ZoneId.systemDefault()
-            )
-            // clip() bildet 1:1 und reihenfolgetreu ab (es kuerzt, teilt nicht und fasst nicht
-            // zusammen) - nur deshalb laesst sich die Herkunft per Index zurueckheften. Die
-            // Groessenpruefung ist der Waechter dafuer: wer clip() spaeter teilen laesst, faellt
-            // hier auf die ungeklippten Fenster zurueck, statt Herkunft und Zeit zu vertauschen.
-            val geklippteRanges = DndOnCallCutoffResolver.clip(out.map { it.range }, cutoffs)
-            val mitHerkunft = if (geklippteRanges.size == out.size) {
-                out.mapIndexed { i, f ->
-                    f.copy(range = geklippteRanges[i], geklippt = geklippteRanges[i] != f.range)
-                }
-            } else {
-                Logger.w(
-                    LogTags.DND,
-                    "clip() bildet nicht mehr 1:1 ab - Herkunft der Fenster nicht zuordenbar"
-                )
-                out
-            }
-            return WindowSet(mitHerkunft, alarmReadFailed = alarmReadFailed, anySourceEnabled = true)
-        }
-        return WindowSet(out, alarmReadFailed = alarmReadFailed, anySourceEnabled = true)
+        // Die Fenster selbst rechnet die reine Funktion [dndFenster] - dieselbe, ueber die die
+        // Tagesbaender des Bereichs "Wecker" rechnen (#285). Hier bleiben Lesen und Lesefehler.
+        return WindowSet(
+            dndFenster(schalter, folgtDemDimmer, spans, ZoneId.systemDefault()),
+            alarmReadFailed = alarmReadFailed,
+            anySourceEnabled = true
+        )
     }
 
     /** Die Fenster eines Ticks samt Herkunft - nur fuer Tests (der Planer braucht AlarmManager). */
@@ -484,6 +451,58 @@ class DndScheduleUseCase @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
+}
+
+/**
+ * Die Fensterrechnung von "Nicht stoeren" als REINE Funktion (#285, aus `computeWindows` herausgeloest,
+ * ohne Verhaltensaenderung): Lesen, Lesefehler und Planung bleiben im Use-Case, hier steht nur, was aus
+ * gelesenen Daten folgt. Zweiter Aufrufer sind die Tagesbaender (`tagesleiste/Tagesbaender.kt`) - so
+ * zeigt der Bereich "Wecker" dieselben Fenster, die der Tick schaltet.
+ *
+ * @param folgtDemDimmer die Dimm-Zeitleiste fuer "Solange gedimmt wird", schon nach den Tagen gefiltert,
+ *   deren Typ den Schalter an hat, und vereint (`previewTimelineWithStatus(mitWeckzeitNachlauf = false,
+ *   nurTage = schalter::solangeGedimmt)`); leer, wenn kein Typ den Schalter an hat.
+ * @param spannen die Schichtspannen, schon um die freigegebenen Tage gefiltert (`FreieTageStore.filtereSpannen`).
+ * @param zone die Zone, in der der Ruf-Cutoff als Wanduhrzeit aufgeloest wird.
+ */
+internal fun dndFenster(
+    schalter: DndTypSchalter,
+    folgtDemDimmer: List<LongRange>,
+    spannen: List<ShiftSpan>,
+    zone: ZoneId
+): List<DndFenster> {
+    val out = folgtDemDimmer.mapTo(mutableListOf()) { DndFenster(it, DndQuelle.FOLGT_DIMMER) }
+
+    if (schalter.irgendeinWaehrendEintrag) {
+        // "Waehrend des Kalendereintrags" am Typ ersetzt den globalen Schalter UND die
+        // Ausnahmenliste (`dnd_during_shift_enabled`, `dnd_shift_excluded_shifts` werden nicht
+        // mehr gelesen): eine Spanne zaehlt nur, wenn ihr Typ den Schalter an hat.
+        val slots = spannen.map {
+            DndShiftSpanResolver.AlarmSlot(it.shiftName, it.startTime, it.endTime)
+        }
+        out += DndShiftSpanResolver.buildShiftSpans(slots, schalter::waehrendEintrag)
+            .map { DndFenster(it, DndQuelle.DIENSTZEIT) }
+    }
+
+    if (!schalter.hatRufTyp || out.isEmpty()) return out
+    // "Endet spaetestens um" JE Rufbereitschafts-Typ ersetzt `dnd_oncall_cutoff_min`. Jeder
+    // Cutoff kappt weiter JEDES Fenster beider Schalter, das ihn echt enthaelt - erst je
+    // Fenster kappen, dann (im Aktiv-Test) vereinen. Der Anker ist der Beginn der Spanne
+    // (`shiftStartTime`), nicht die Weckzeit.
+    val cutoffSlots = spannen.map {
+        DndOnCallCutoffResolver.AlarmSlot(it.shiftName, it.startTime)
+    }
+    val cutoffs = DndOnCallCutoffResolver.cutoffInstants(cutoffSlots, schalter::rufCutoffMinuten, zone)
+    // clip() bildet 1:1 und reihenfolgetreu ab (es kuerzt, teilt nicht und fasst nicht
+    // zusammen) - nur deshalb laesst sich die Herkunft per Index zurueckheften. Die
+    // Groessenpruefung ist der Waechter dafuer: wer clip() spaeter teilen laesst, faellt
+    // hier auf die ungeklippten Fenster zurueck, statt Herkunft und Zeit zu vertauschen.
+    val geklippteRanges = DndOnCallCutoffResolver.clip(out.map { it.range }, cutoffs)
+    if (geklippteRanges.size != out.size) {
+        Logger.w(LogTags.DND, "clip() bildet nicht mehr 1:1 ab - Herkunft der Fenster nicht zuordenbar")
+        return out
+    }
+    return out.mapIndexed { i, f -> f.copy(range = geklippteRanges[i], geklippt = geklippteRanges[i] != f.range) }
 }
 
 /**

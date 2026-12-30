@@ -246,13 +246,17 @@ internal fun KopfKarte(
     }
 }
 
-/** Abschnittsueberschrift ueber der Liste ("Gestellte Wecker"). */
+/**
+ * Abschnittsueberschrift ueber der Liste ("Gestellte Wecker"). Wie `.abschnitt` im Prototyp: 16 px,
+ * Staerke 800, Textfarbe - ein Abschnitt, kein Untertitel, deshalb nicht gedaempft.
+ */
 @Composable
 internal fun Abschnittstitel(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier
             .padding(top = SpacingConstants.SPACING_SMALL)
             .semantics { heading() }

@@ -12,7 +12,9 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueLightAction
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueRuleModus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueTimeRange
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.SunriseConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.TargetType
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.modus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.scheduling.HueSmartScheduler
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueBridgeUseCase
@@ -25,6 +27,8 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.TypLicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.ITageslichtRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.HueRuleFormState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.RegelEditorZiel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.toFormState
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.toRule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.BridgeStand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAbschnittLogik
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtFuss
@@ -51,6 +55,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -408,5 +413,91 @@ class EigenerWeckerLichtTest {
 
         assertEquals(0, zurueck)
         assertNotNull(hue.uiState.value.error)
+    }
+
+    // ---- Sonnenaufgang am eigenen Wecker: die Rampe startet zur Weckzeit (Betreuer-Entscheidung zu #297) --------
+
+    private fun typ() = ShiftDefinition(id = "typ-1", name = "Frueh", keywords = listOf("F"), alarmTime = LocalTime.of(5, 30))
+
+    /** Eine gespeicherte Sonnenaufgangs-Regel mit [vorDemWecker] - wie ein Import oder der Standard des Formulars sie traegt. */
+    private fun sonnenaufgangsRegel(id: String, vorDemWecker: Boolean) = HueSchedule(
+        id = id,
+        name = "Rampe",
+        shiftPattern = "Training",
+        timeRanges = listOf(
+            HueTimeRange(
+                listOf(HueLightAction(targetType = TargetType.LIGHT, targetId = "1", targetName = "Flur", actionType = ActionType.TURN_ON, on = true))
+            )
+        ),
+        sunrise = SunriseConfig(enabled = true, durationMinutes = 20, startBeforeAlarm = vorDemWecker)
+    )
+
+    /** Der Weg der Karte „Speichern“ im Editor: Formular LESEN ([RegelEditorZiel.gelesen]), zur Regel bauen, schreiben. */
+    private fun baueWieDerEditor(ziel: RegelEditorZiel, form: HueRuleFormState) = ziel.gelesen(form).toRule(
+        id = "r-sonne",
+        lightNames = mapOf("1" to "Flur"),
+        groupNames = emptyMap(),
+        storedNames = emptyMap()
+    )
+
+    @Test
+    fun `ein Sonnenaufgang am eigenen Wecker wird mit Start zur Weckzeit gespeichert - auch wenn das Formular vor dem Wecker trug`() = runTest {
+        val f = fixture(wecker())
+        // Beides kommt am Wecker vor: der Standard eines frischen Formulars UND eine geladene/importierte Regel.
+        val formulare = mapOf(
+            "Standard des Formulars (Moduswechsel)" to Pair(
+                HueRuleFormState(name = "Rampe", modus = HueRuleModus.SONNENAUFGANG, selectedLightIds = setOf("1")), 15
+            ),
+            "geladene Regel mit vor dem Wecker" to Pair(sonnenaufgangsRegel("r-alt", vorDemWecker = true).toFormState(), 20)
+        )
+        for ((fall, formUndDauer) in formulare) {
+            val (form, dauer) = formUndDauer
+            assertTrue("Ausgangslage: $fall traegt true", form.sunrise.startBeforeAlarm)
+
+            val regel = baueWieDerEditor(RegelEditorZiel.Wecker(wecker()), form)
+            RegelEditorZiel.Wecker(wecker()).speichere(f.hue, regel, nachErfolg = {})
+            advanceUntilIdle()
+
+            val gespeichert = f.verwaltung.bestand.single().licht.regeln.single { it.id == "r-sonne" }
+            assertEquals("$fall: Sonnenaufgang bleibt einer", HueRuleModus.SONNENAUFGANG, gespeichert.modus)
+            assertFalse("$fall: am Wecker startet die Rampe zur Weckzeit", gespeichert.sunrise!!.startBeforeAlarm)
+            assertEquals("$fall: die uebrigen Werte bleiben", dauer, gespeichert.sunrise.durationMinutes)
+        }
+    }
+
+    @Test
+    fun `am eigenen Wecker ist die Wahl vor dem Wecker nirgends moeglich - Anfangsformular, Anzeige, Speichern`() {
+        val ziel = RegelEditorZiel.Wecker(wecker())
+        assertFalse(ziel.vorabRampeMoeglich)
+        // Anfangsformular: neue wie bestehende Regel, auch nach einem Wechsel in den Modus Sonnenaufgang.
+        for (neu in listOf(true, false)) {
+            assertFalse(ziel.anfangsFormular(neueRegel = neu).sunrise.startBeforeAlarm)
+            assertFalse(ziel.gelesen(ziel.anfangsFormular(neueRegel = neu).copy(modus = HueRuleModus.SONNENAUFGANG)).sunrise.startBeforeAlarm)
+        }
+        // Die Anzeige und die Regel lesen dasselbe: ein Formular mit true wird nie als true gelesen.
+        assertFalse(ziel.gelesen(HueRuleFormState(sunrise = SunriseConfig(startBeforeAlarm = true))).sunrise.startBeforeAlarm)
+        // Nur dieser eine Wert wird erzwungen; Ort und alles andere bleiben, wie sie sind.
+        val gelesen = ziel.gelesen(HueRuleFormState(name = "x", sunrise = SunriseConfig(durationMinutes = 42, startBeforeAlarm = true)))
+        assertEquals("Training", gelesen.shiftPattern)
+        assertEquals("x", gelesen.name)
+        assertEquals(42, gelesen.sunrise.durationMinutes)
+    }
+
+    @Test
+    fun `am Typ bleibt der Wert vor dem Wecker erhalten`() = runTest {
+        val f = fixture(wecker())
+        val ziel = RegelEditorZiel.Typ(typ())
+        assertTrue(ziel.vorabRampeMoeglich)
+        val form = HueRuleFormState(name = "Rampe", modus = HueRuleModus.SONNENAUFGANG, selectedLightIds = setOf("1"))
+        assertTrue(form.sunrise.startBeforeAlarm)
+        assertFalse("auch eine gespeicherte Regel mit false bleibt false", ziel.gelesen(sonnenaufgangsRegel("r", vorDemWecker = false).toFormState()).sunrise.startBeforeAlarm)
+
+        ziel.speichere(f.hue, baueWieDerEditor(ziel, form), nachErfolg = {})
+        advanceUntilIdle()
+
+        val geschrieben = argumentCaptor<HueSchedule>()
+        verify(f.ruleUseCase).updateRule(geschrieben.capture())
+        assertTrue("am Typ bleibt die Rampe vor dem Wecker", geschrieben.firstValue.sunrise!!.startBeforeAlarm)
+        assertEquals("Frueh", geschrieben.firstValue.shiftPattern)
     }
 }

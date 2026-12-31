@@ -6,6 +6,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
@@ -456,6 +457,10 @@ private fun uhrzeitVon(millis: Long, zone: ZoneId): LocalTime =
  * Die gelesenen Quellen der Tagesbaender (Umbau #289), je Quelle gelesen oder [Quelle.Unbekannt] -
  * `ShiftViewModel.tagesbandQuellen`. Die Freigaben und die geklingelten Weckzeiten kommen erst beim
  * Zusammenbau ([alsEingabe]) dazu: die Liste kennt beide ohnehin.
+ *
+ * [eigeneWecker] (#311) ist bewusst OHNE Default, anders als `TagesbandEingabe.eigeneWecker`: ein
+ * vergessenes Argument hiesse still „keine eigenen Wecker“, und die Baender zeigten ihr Dimmen nicht.
+ * Unlesbar ([Quelle.Unbekannt]) heisst „Dimmen und Nicht stoeren nicht lesbar“, nie „leer“.
  */
 data class TagesbandQuellen(
     val typen: Quelle<ShiftConfig>,
@@ -463,7 +468,8 @@ data class TagesbandQuellen(
     val wecker: Quelle<List<AlarmInfo>>,
     val licht: Quelle<LichtQuelle>,
     val tageslicht: TageslichtStand,
-    val vorgabeWaerme: Int
+    val vorgabeWaerme: Int,
+    val eigeneWecker: Quelle<List<EigenerWecker>>
 ) {
     /**
      * @param freieTage dieselbe Vereinigung wie die der Liste (`TagFreigabeUiState.quellen.alle`) - Band und
@@ -479,7 +485,8 @@ data class TagesbandQuellen(
         freieTage = freieTage,
         geklingelteWeckzeiten = geklingelteWeckzeiten,
         tageslicht = tageslicht,
-        vorgabeWaerme = vorgabeWaerme
+        vorgabeWaerme = vorgabeWaerme,
+        eigeneWecker = eigeneWecker
     )
 }
 

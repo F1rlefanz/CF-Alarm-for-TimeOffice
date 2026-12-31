@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
 import java.time.ZoneId
 import java.time.LocalDate
 import java.time.Instant
@@ -25,6 +26,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.TypLichtQuelle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragEinstellungen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragWahl
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.SchichttypEinordnen
@@ -303,7 +305,15 @@ class ShiftViewModel @Inject constructor(
      * Default [EigeneWeckerAbgleicher.KEINER] erspart den Tests, die dieses ViewModel bauen, den
      * Parameter; Dagger liefert immer den gebundenen Abgleich. Sein Konstruktor fasst nichts an.
      */
-    private val eigeneWeckerAbgleicher: EigeneWeckerAbgleicher = EigeneWeckerAbgleicher.KEINER
+    private val eigeneWeckerAbgleicher: EigeneWeckerAbgleicher = EigeneWeckerAbgleicher.KEINER,
+    /**
+     * Nur LESEND, fuer [tagesbandQuellen] (#311): die eigenen Wecker, deren Dimm-Fenster und „Nicht
+     * stoeren“ die Tagesbaender mitrechnen. Gelesen wird STRIKT (`lesen()`, ein `Result`) und erst
+     * beim Abo - der Konstruktor von `EigeneWeckerStore` fasst nichts an. `null` gibt es nur fuer
+     * die Tests, die dieses ViewModel bauen (dann: bekannt leer); Dagger liefert immer den Store,
+     * wie bei `DimScheduleUseCase`.
+     */
+    private val eigeneWeckerStore: EigeneWeckerStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShiftUiState())
@@ -423,6 +433,10 @@ class ShiftViewModel @Inject constructor(
      * (`TagFreigabeUiState.quellen`, `GeklingelteWeckzeiten`), und dieselbe Menge fuer Liste und Band heisst, dass
      * beide nie auseinanderlaufen koennen.
      *
+     * Dazu seit #311 die EIGENEN WECKER ([eigeneWeckerQuelle]): ihre Dimm-Fenster und ihr „Nicht stoeren“
+     * rechnet `baender()` ueber dieselbe `TypDimmQuelle` wie der Dimmer. Unlesbar = [Quelle.Unbekannt]
+     * = Dimmen und „Nicht stoeren“ „nicht lesbar“, nie „keine eigenen Wecker“.
+     *
      * `null` = noch nicht gelesen; ein Lesefehler ist je Quelle [Quelle.Unbekannt] (WARN), nie leer.
      * MUSS VOR dem `init{}`-Block stehen und NACH [tagesleisteQuellen].
      */
@@ -430,15 +444,17 @@ class ShiftViewModel @Inject constructor(
         tagesleisteQuellen.filterNotNull(),
         weckerQuelle().fehlerAlsUnbekannt("Wecker-Bestand"),
         spannenFuerBaender().fehlerAlsUnbekannt("Schichtspannen"),
+        eigeneWeckerQuelle().fehlerAlsUnbekannt("Eigene Wecker"),
         vorgabeWaerme()
-    ) { leiste, wecker, spannen, waerme ->
+    ) { leiste, wecker, spannen, eigene, waerme ->
         TagesbandQuellen(
             typen = leiste.typen,
             spannen = spannen,
             wecker = wecker,
             licht = leiste.licht,
             tageslicht = leiste.tageslicht,
-            vorgabeWaerme = waerme
+            vorgabeWaerme = waerme,
+            eigeneWecker = eigene
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -1314,6 +1330,26 @@ class ShiftViewModel @Inject constructor(
         alarmUseCase.activeAlarms.map {
             alarmUseCase.getAllAlarms().alsQuelle("Wecker-Bestand") { alarme -> alarme }
         }
+
+    /**
+     * Die eigenen Wecker fuer die Tagesbaender (#311): `EigeneWeckerStore.lesen()` STRIKT - ein Lesefehler
+     * (vor der Entsperrung, unlesbarer Eintrag) ist [Quelle.Unbekannt], nie die leere Liste, denn „keine
+     * eigenen Wecker“ hiesse „sie dimmen nicht“.
+     *
+     * AUSLOESER ist der Alarm-Bestand (`activeAlarms`), nicht der Store: er hat keinen Flow. Jeder Vorgang
+     * von `EigeneWeckerUseCase` (anlegen, aendern, aktivSetzen, loeschen) schreibt den Store VOR dem
+     * Abgleich, der den Bestand aendert - das Neu-Lesen sieht also den neuen Stand. Beim Loeschen steht der
+     * Eintrag noch einmal ausgeschaltet im Store, und ein inaktiver eigener Wecker dimmt nicht.
+     * GRENZE: eine Aenderung, die den Bestand nicht beruehrt (nur Licht, oder Dimmen bei gleicher Weckzeit),
+     * erscheint erst mit dem naechsten Bestandswechsel oder nach dem naechsten Abo; die Oberflaeche hat
+     * dafuer heute keinen Weg (`EigeneWeckerViewModel.aendern` hat keinen Aufrufer).
+     */
+    private fun eigeneWeckerQuelle(): Flow<Quelle<List<EigenerWecker>>> {
+        val store = eigeneWeckerStore ?: return flow { emit(Quelle.Bekannt(emptyList())) }
+        return alarmUseCase.activeAlarms.map {
+            store.lesen().alsQuelle("Eigene Wecker") { wecker -> wecker }
+        }
+    }
 
     /**
      * Die Schichtspannen fuer die Tagesbaender: wie [spannenQuelle], ZUSAETZLICH bei jeder Aenderung des

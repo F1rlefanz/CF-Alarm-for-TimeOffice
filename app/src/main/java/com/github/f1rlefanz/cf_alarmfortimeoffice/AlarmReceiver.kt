@@ -247,6 +247,8 @@ class AlarmReceiver : BroadcastReceiver() {
          * - Kennung gefunden: [HueZiel.Eigener]. Laut Bestand eigen, aber der Wecker ist weg (geloescht):
          *   [HueZiel.KeinLicht], kein Rueckfall auf den Namen.
          * - Sonst (kalter Prozess, kein eigener Wecker passt): ein manueller Wecker, [HueZiel.Schicht].
+         *   Bekannte Luecke (#314): ein eigener Wecker, der WAEHREND seines Schlummerns geloescht wurde,
+         *   ist hier von einem manuellen nicht zu unterscheiden (sein Schlummer bleibt beim Loeschen scharf).
          */
         internal suspend fun hueZiel(
             alarmId: Int,

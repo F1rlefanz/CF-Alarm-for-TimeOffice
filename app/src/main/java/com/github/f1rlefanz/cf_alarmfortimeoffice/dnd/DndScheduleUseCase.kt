@@ -18,8 +18,10 @@ import androidx.core.net.toUri
 import com.github.f1rlefanz.cf_alarmfortimeoffice.MainActivity
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimScheduleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimWindowResolver
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragWahl
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
@@ -79,7 +81,17 @@ class DndScheduleUseCase @Inject constructor(
     private val dimSchedule: DimScheduleUseCase,
     private val prefs: DndPrefs,
     private val masterPausePrefs: MasterPausePrefs,
-    private val shiftConfigRepository: IShiftConfigRepository
+    private val shiftConfigRepository: IShiftConfigRepository,
+    /**
+     * Die eigenen Wecker (#293) - gelesen NUR fuer den Schalter "Solange gedimmt wird", einmal je
+     * Rechnung, nie fuer Fenster: die Fenster eigener Wecker rechnet allein der Dimmer
+     * ([DimScheduleUseCase], ueber `TypDimmQuelle`), DND filtert dessen Zeitleiste nach der Herkunft
+     * (Betreuer-Entscheidung #293, Option A).
+     *
+     * `null` heisst nur: in einem Unit-Test nicht mitgegeben (die bestehenden Tests bauen den Use-Case
+     * ohne ihn) - dann gibt es keine eigenen Wecker. Hilt gibt immer den echten Store.
+     */
+    private val eigeneWeckerStore: EigeneWeckerStore? = null
 ) {
     companion object {
         const val ACTION_TICK = "com.github.f1rlefanz.cf_alarmfortimeoffice.DND_SCHED_TICK"
@@ -281,10 +293,22 @@ class DndScheduleUseCase @Inject constructor(
             Logger.w(LogTags.DND, "Schicht-Konfiguration nicht lesbar - keine Ruhezeit, Retry (${e.javaClass.simpleName})")
             return WindowSet(emptyList(), alarmReadFailed = true, anySourceEnabled = true)
         }
-        val schalter = DndTypSchalter(config)
-        // Kein Typ und nicht die feste Zeile hat einen der beiden Schalter an: nichts zu schalten,
-        // die Kette darf sich abbestellen (self-cleaning). Der Ruf-Cutoff allein loest nichts aus,
-        // er kappt nur. Jede Aenderung an einem Typ armiert neu (`ZeitkettenArmierer`).
+        // DIE EIGENEN WECKER (#293), NUR fuer den Schalter "Solange gedimmt wird" (die Fenster rechnet
+        // allein der Dimmer). Nach der Konfiguration und VOR dem Gate unten - die Reihenfolge ist
+        // tragend: ein als leer gedeuteter Store hiesse "kein Schalter an", und die Kette bestellte
+        // sich ab, obwohl ein eigener Wecker den Schalter an haben kann. Ein Lesefehler (vor der
+        // Entsperrung `EigeneWeckerNichtEntsperrt`, ein unlesbarer Eintrag) ist deshalb wie der der
+        // Konfiguration ein Retry. Gelesen wird immer, auch wenn schon ein Typ einen Schalter an hat:
+        // der Tagesfilter braucht die Liste.
+        val eigeneWecker = eigeneWeckerStore?.lesen()?.getOrElse { e ->
+            Logger.w(LogTags.DND, "Eigene Wecker nicht lesbar - keine Ruhezeit, Retry (${e.javaClass.simpleName})")
+            return WindowSet(emptyList(), alarmReadFailed = true, anySourceEnabled = true)
+        }.orEmpty()
+        val schalter = DndTypSchalter(config, eigeneWecker)
+        // Kein Typ, nicht die feste Zeile und kein aktiver eigener Wecker hat einen der Schalter an:
+        // nichts zu schalten, die Kette darf sich abbestellen (self-cleaning). Der Ruf-Cutoff allein
+        // loest nichts aus, er kappt nur. Jede Aenderung an einem Typ oder eigenen Wecker armiert neu
+        // (`ZeitkettenArmierer`).
         if (!schalter.irgendeinSchalterAn) {
             return WindowSet(emptyList(), alarmReadFailed = false, anySourceEnabled = false)
         }
@@ -294,7 +318,8 @@ class DndScheduleUseCase @Inject constructor(
 
         if (schalter.irgendeinSolangeGedimmt) {
             // "Solange gedimmt wird": die Dimm-Zeitleiste, gefiltert auf die Tage, deren Typ (bzw.
-            // die feste Zeile) den Schalter an hat - VOR dem Vereinen, im Dimmer (`nurTage`).
+            // die feste Zeile oder der eigene Wecker, der den Tag stellt) den Schalter an hat - VOR
+            // dem Vereinen, im Dimmer (`nurTage`).
             // Keine zweite Fensterlogik (Einbahnstrasse `dnd/` -> `dimmer/`).
             // previewTimelineWithStatus statt previewTimeline: der Dimmer liest Konfiguration,
             // Alarm-Bestand und Spannen INNERHALB seiner Fensterberechnung, und ein transienter
@@ -461,7 +486,8 @@ class DndScheduleUseCase @Inject constructor(
  *
  * @param folgtDemDimmer die Dimm-Zeitleiste fuer "Solange gedimmt wird", schon nach den Tagen gefiltert,
  *   deren Typ den Schalter an hat, und vereint (`previewTimelineWithStatus(mitWeckzeitNachlauf = false,
- *   nurTage = schalter::solangeGedimmt)`); leer, wenn kein Typ den Schalter an hat.
+ *   nurTage = schalter::solangeGedimmt)`); leer, wenn weder ein Typ noch die feste Zeile noch ein eigener
+ *   Wecker den Schalter an hat.
  * @param spannen die Schichtspannen, schon um die freigegebenen Tage gefiltert (`FreieTageStore.filtereSpannen`).
  * @param zone die Zone, in der der Ruf-Cutoff als Wanduhrzeit aufgeloest wird.
  */
@@ -506,7 +532,9 @@ internal fun dndFenster(
 }
 
 /**
- * Die Schalter von "Nicht stoeren" am Typ (#218, SPEC E7), aus EINEM Lesestand der Konfiguration.
+ * Die Schalter von "Nicht stoeren" am Typ (#218, SPEC E7) und am eigenen Wecker (#293, SPEC E12), aus
+ * EINEM Lesestand der Konfiguration und der eigenen Wecker - dasselbe Objekt fuer den Tick und die
+ * Tagesbaender.
  *
  * Ein Schichtname wird so auf seinen Typ abgebildet wie im Dimmer (`TypDimmQuelle.fuerSchicht`):
  * der ERSTE Typ dieses Namens, Gross/Klein egal. Nur so gehoert "Solange gedimmt wird" zu demselben
@@ -517,10 +545,19 @@ internal fun dndFenster(
  * sie auf "wie <Typ>", zaehlt dessen Schalter - aufgeloest wie die Typ-Seite
  * ([OhneEintragWahl.gewaehlterTyp]) und wie die Dimm-Fenster dieser Tage; sonst ihr eigener.
  * "Waehrend des Kalendereintrags" hat sie nicht: an diesen Tagen steht nichts im Kalender.
+ *
+ * Ein eigener Wecker hat NUR "Solange gedimmt wird" (Festlegung #293): "Waehrend des Kalendereintrags"
+ * und "Endet spaetestens um" gibt es an ihm nicht - auch wenn sein [TypNichtStoeren] die Felder traegt,
+ * fliessen sie weder in [irgendeinWaehrendEintrag] noch in den Ruf-Cutoff. Ob er an einem Tag ein Fenster
+ * hat, sagt die Dimm-Zeitleiste ueber die Herkunft; hier wird nichts davon nachgebaut.
  */
-internal class DndTypSchalter(config: ShiftConfig) {
+internal class DndTypSchalter(config: ShiftConfig, eigeneWecker: List<EigenerWecker> = emptyList()) {
 
     private val typen: List<ShiftDefinition> = config.definitions
+
+    /** Die Kennungen der AKTIVEN eigenen Wecker mit "Solange gedimmt wird" - inaktive wirken nicht. */
+    private val eigeneSolangeGedimmt: Set<String> =
+        eigeneWecker.filter { it.aktiv && it.nichtStoeren.solangeGedimmt }.mapTo(mutableSetOf()) { it.id }
 
     private val festeZeileSolangeGedimmt: Boolean =
         OhneEintragWahl.gewaehlterTyp(config)?.nichtStoeren?.solangeGedimmt
@@ -529,14 +566,18 @@ internal class DndTypSchalter(config: ShiftConfig) {
     private fun typ(schicht: String): ShiftDefinition? =
         typen.firstOrNull { it.name.equals(schicht, ignoreCase = true) }
 
-    /** Hat irgendein Typ oder die feste Zeile "Solange gedimmt wird" an? */
+    /**
+     * Hat irgendein Typ, die feste Zeile oder ein aktiver eigener Wecker "Solange gedimmt wird" an? Ein
+     * eigener Wecker zaehlt auch ohne Vorkommen im Horizont (ein einmaliger in zwei Monaten): die Kette
+     * haelt den Keep-alive, statt sich abzubestellen.
+     */
     val irgendeinSolangeGedimmt: Boolean =
-        festeZeileSolangeGedimmt || typen.any { it.nichtStoeren.solangeGedimmt }
+        festeZeileSolangeGedimmt || typen.any { it.nichtStoeren.solangeGedimmt } || eigeneSolangeGedimmt.isNotEmpty()
 
     /** Hat irgendein Typ "Waehrend des Kalendereintrags" an? */
     val irgendeinWaehrendEintrag: Boolean = typen.any { it.nichtStoeren.waehrendEintrag }
 
-    /** `anySourceEnabled` der Tick-Kette: irgendein Typ oder die feste Zeile hat einen der beiden Schalter an. */
+    /** `anySourceEnabled` der Tick-Kette: irgendein Typ, die feste Zeile oder ein eigener Wecker hat einen Schalter an. */
     val irgendeinSchalterAn: Boolean get() = irgendeinSolangeGedimmt || irgendeinWaehrendEintrag
 
     /** Gibt es einen Rufbereitschafts-Typ (dann werden die Spannen fuer den Cutoff gebraucht)? */
@@ -546,10 +587,8 @@ internal class DndTypSchalter(config: ShiftConfig) {
     fun solangeGedimmt(herkunft: DimWindowResolver.SpanHerkunft): Boolean = when (herkunft) {
         is DimWindowResolver.SpanHerkunft.Schicht -> typ(herkunft.name)?.nichtStoeren?.solangeGedimmt == true
         DimWindowResolver.SpanHerkunft.OhneSchicht -> festeZeileSolangeGedimmt
-        // Eigener Wecker (#293): sein Schalter steht nicht in der Konfiguration. Bis zur
-        // Betreuer-Entscheidung in #293 folgt "Nicht stoeren" seinen Fenstern nicht (die harmlose
-        // Richtung: erreichbar statt stumm).
-        is DimWindowResolver.SpanHerkunft.EigenerWecker -> false
+        // Eigener Wecker (#293): sein eigener Schalter; eine unbekannte oder inaktive Kennung hat keinen.
+        is DimWindowResolver.SpanHerkunft.EigenerWecker -> herkunft.id in eigeneSolangeGedimmt
     }
 
     /** Hat der Typ dieser Schicht "Waehrend des Kalendereintrags" an? */

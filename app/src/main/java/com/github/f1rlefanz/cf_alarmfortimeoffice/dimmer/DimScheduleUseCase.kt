@@ -63,9 +63,10 @@ class DimScheduleUseCase @Inject constructor(
      */
     private val tageslicht: TageslichtQuelle,
     /**
-     * Die eigenen Wecker (#293) - ihre Fenster liefert [TypDimmQuelle], gelesen wird hier, STRIKT
-     * und an genau dieser einen Stelle der beiden Zeitketten (Festlegung des Betreuers: kein zweiter
-     * Leser von `eigene_wecker` im Dimmer oder in „Nicht stoeren“).
+     * Die eigenen Wecker (#293) - ihre Fenster liefert [TypDimmQuelle], gelesen wird hier, STRIKT;
+     * das ist die einzige Stelle, an der Fenster eigener Wecker entstehen. „Nicht stoeren“ liest die
+     * Liste zusaetzlich selbst, aber nur fuer seinen Schalter „Solange gedimmt wird“, nie fuer Fenster
+     * (Betreuer-Entscheidung #293, Option A).
      *
      * `null` heisst nur: in einem Unit-Test nicht mitgegeben (die vielen bestehenden Tests bauen den
      * Use-Case ohne ihn) - dann gibt es keine eigenen Wecker. Hilt gibt immer den echten Store.

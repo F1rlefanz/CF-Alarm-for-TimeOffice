@@ -239,7 +239,7 @@ fun baender(eingabe: TagesbandEingabe, von: Long, bis: Long): Baender {
         nichtLesbar += Spur.NICHT_STOEREN
     } else {
         val quelle = TypDimmQuelle(config, eingabe.vorgabeWaerme, eigeneWecker)
-        val schalter = DndTypSchalter(config)
+        val schalter = DndTypSchalter(config, eigeneWecker)
         val slots = spannen.map { DimWindowResolver.AlarmSlot(it.alarmTriggerTime, it.shiftName, it.endTime) }
         // Die Vorkommen eigener Wecker im gerechneten Zeitraum (#293) - wie im Dimmer eine eigene
         // Eingabe an den Resolver, ihr Weckzeitpunkt steht in der Zeitleiste.

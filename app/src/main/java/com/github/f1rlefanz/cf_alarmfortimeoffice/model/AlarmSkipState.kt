@@ -29,8 +29,9 @@ data class AlarmSkipState(
     val skippedManualAlarm: String? = null,
     /**
      * Hatte der uebersprungene Wecker KEINEN Termin (`AlarmInfo.eventId` leer)? Das trifft einen
-     * eigenen Wecker (`eigen_…`), einen manuellen (`manual_…`) und jede kuenftige Form ohne
-     * Kalendereintrag.
+     * eigenen Wecker (`eigen_…`), einen manuellen (`manual_…`) und jeden anderen mit leerer
+     * `eventId`. Ein Wecker an einem Tag ohne Kalendereintrag (`ohne-eintrag:<Datum>`) traegt
+     * dagegen eine Kennung und behaelt den Weckzeit-Anker.
      *
      * Warum (#309): Das Weckzeit-Kriterium von [trifftUebersprungenenWecker] gibt es wegen der
      * Kennungsrotation des Kalender-Feeds. Ein Wecker ohne Termin rotiert nicht, seine id ist

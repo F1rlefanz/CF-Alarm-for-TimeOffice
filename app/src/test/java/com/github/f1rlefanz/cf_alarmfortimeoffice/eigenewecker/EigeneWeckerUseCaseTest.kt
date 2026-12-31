@@ -4,10 +4,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
+import com.github.f1rlefanz.cf_alarmfortimeoffice.AlarmReceiver
+import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.GeklingelteWeckzeiten
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmSkipState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService.Companion.SnoozeEntry
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.SchlummerAbbruch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -95,7 +100,8 @@ class EigeneWeckerUseCaseTest {
         }
     }
 
-    private inner class Welt {
+    /** [jetzt] ist die Uhr des Vorgangs unter Test; ohne Angabe Montag 00:00 wie bisher. */
+    private inner class Welt(val jetzt: Long = this@EigeneWeckerUseCaseTest.jetzt) {
         var pausiert = false
         var automatik = true
         var entsperrt = true
@@ -145,6 +151,24 @@ class EigeneWeckerUseCaseTest {
             zone = { zone }
         )
 
+        /**
+         * Der Snooze-Merker (`pending_snoozes`): Eintraege so, wie `armSnooze` sie schreibt ([geschlummert]).
+         * Der Abbruch waehlt mit der ECHTEN Auswahl `AlarmManagerService.snoozesWo` und nimmt die Gewaehlten
+         * heraus, wie `cancelSnooze` samt Merker.
+         */
+        var merker: Set<String> = emptySet()
+        var merkerUnlesbar = false
+        private val schlummerAbbrechen: ((SnoozeEntry) -> Boolean) -> SchlummerAbbruch = { gehoertDazu ->
+            if (merkerUnlesbar) {
+                SchlummerAbbruch(abgebrochen = 0, gescheitert = 0, merkerUnlesbar = true)
+            } else {
+                val ids = AlarmManagerService.snoozesWo(merker, jetzt, gehoertDazu)
+                protokoll += ids.map { "schlummer-ab:$it" }
+                merker = merker.filterNot { AlarmManagerService.parseSnoozeEntry(it)?.id in ids }.toSet()
+                SchlummerAbbruch(abgebrochen = ids.size, gescheitert = 0, merkerUnlesbar = false)
+            }
+        }
+
         val useCase = EigeneWeckerUseCase(
             store = store,
             abgleicher = abgleich,
@@ -155,7 +179,8 @@ class EigeneWeckerUseCaseTest {
             skipStatus = { AlarmSkipState() },
             neueId = { "00000000-0000-4000-8000-%012d".format(++zaehler) },
             jetzt = { jetzt },
-            zone = { zone }
+            zone = { zone },
+            schlummerAbbrechen = schlummerAbbrechen
         )
 
         val ersteNeueId = "00000000-0000-4000-8000-000000000001"
@@ -441,6 +466,150 @@ class EigeneWeckerUseCaseTest {
             "alter Stand nach gescheitertem Ueberschreiben",
             1,
             vorkommenMaengel(moMiFr, listOf(alle[0].copy(isSilent = true), alle[1], alle[2]), null, jetzt, fensterEnde, zone).size
+        )
+    }
+
+    // ------------------------------------------------------------------ Schwebender Schlummer (#314)
+
+    /**
+     * Was der `AlarmReceiver` beim Feuern merkt (`GeklingelteWeckzeiten.merke`): die geplante Weckzeit aus
+     * dem Intent-Extra (`EXTRA_TRIGGER_TIME`), ohne Extra - beim Schlummer-Broadcast - „jetzt“.
+     */
+    private fun klingelt(geklingelt: List<Long>, extraTriggerTime: Long, um: Long): List<Long> {
+        val zeitpunkt = AlarmReceiver.zuMerkendeWeckzeit(extraTriggerTime, um)
+        return GeklingelteWeckzeiten.mitNeuemEintrag(geklingelt, GeklingelteWeckzeiten.aufMinute(zeitpunkt), zeitpunkt)
+    }
+
+    /**
+     * Der Merker nach einem Schlummern - in der Reihenfolge von `AlarmManagerService.rememberPendingSnooze`
+     * aus dessen reinen Bausteinen, KEIN handgebauter Eintrag (Nachtrag des Betreuers in #314): Anker vom
+     * Vorgaenger oder aus den geklingelten Weckzeiten (`GeklingelteWeckzeiten.lies` = `behalte`), dann der
+     * Bestand gekuerzt, dann der neue Eintrag kodiert. Die Kennung ist die des klingelnden Weckers
+     * (`EXTRA_ALARM_ID`), wie `AlarmSoundService`/`AlarmFullScreenActivity` sie an `scheduleSnooze` geben.
+     */
+    private fun geschlummert(merker: Set<String>, geklingelt: List<Long>, alarmId: Int, name: String, um: Long, minuten: Long): Set<String> {
+        val weckzeit = AlarmManagerService.weckzeitFuerEintrag(
+            vorgaenger = merker.mapNotNull { AlarmManagerService.parseSnoozeEntry(it) }.lastOrNull { it.id == alarmId },
+            geklingelt = GeklingelteWeckzeiten.behalte(geklingelt, um),
+            jetzt = um
+        )
+        val behalten = AlarmManagerService.kuerzeZumSchreiben(merker, um)
+            .filterNot { AlarmManagerService.parseSnoozeEntry(it)?.id == alarmId }
+            .toSet()
+        return behalten + AlarmManagerService.encodeSnoozeEntry(alarmId, um + minuten * 60_000L, name, "", weckzeit)
+    }
+
+    private val sonntag: LocalDate = montag.minusDays(1)
+    private fun um(tag: LocalDate, h: Int, m: Int): Long = millis(tag.atTime(h, m))
+
+    /** Zwei eigene Wecker mit DEMSELBEN Namen wie ein Typ - der Name darf nichts entscheiden. */
+    private val spaetA = EigenerWecker(id = idA, name = "Spät", weckzeit = LocalTime.of(23, 58), wochentage = DayOfWeek.entries.toSet())
+    private val spaetB = spaetA.copy(id = idB)
+    private val typWeckerId = "Spät_2035-06-03".hashCode()
+
+    /**
+     * Sonntagnacht, die Uhr des Vorgangs steht auf Montag 00:06:
+     * - 23:50 klingelt der Typ-Wecker „Spät“, um 23:51 geschlummert (20 min, bis 00:11).
+     * - 23:58 klingeln A und B (beide eigen, beide „Spät“), um 23:59 geschlummert (A 5 min, B 10 min).
+     * - 00:04 klingelt A aus dem Schlummern (ohne Weckzeit-Extra), um 00:05 ZWEITES Schlummern bis 00:10.
+     */
+    private fun Welt.dreiSchlummernd(): Welt {
+        val vorkommenA = eigeneAlarmId(idA, sonntag)
+        val vorkommenB = eigeneAlarmId(idB, sonntag)
+        var g = klingelt(emptyList(), um(sonntag, 23, 50), um(sonntag, 23, 50))
+        var m = geschlummert(emptySet(), g, typWeckerId, "Spät", um(sonntag, 23, 51), 20)
+        g = klingelt(g, um(sonntag, 23, 58), um(sonntag, 23, 58))
+        g = klingelt(g, um(sonntag, 23, 58), um(sonntag, 23, 58))
+        m = geschlummert(m, g, vorkommenA, "Spät (Manuell)", um(sonntag, 23, 59), 5)
+        m = geschlummert(m, g, vorkommenB, "Spät (Manuell)", um(sonntag, 23, 59), 10)
+        g = klingelt(g, -1L, um(montag, 0, 4))
+        m = geschlummert(m, g, vorkommenA, "Spät (Manuell)", um(montag, 0, 5), 5)
+        merker = m
+        return this
+    }
+
+    private fun Welt.schlummernd(): Map<Int, Long?> =
+        AlarmManagerService.pruneSnoozeEntries(merker, jetzt)
+            .mapNotNull { AlarmManagerService.parseSnoozeEntry(it) }
+            .associate { it.id to it.weckzeit }
+
+    @Test
+    fun `Loeschen bricht genau den schwebenden Schlummer dieses Weckers ab - auch nach zweitem Schlummern`() = runTest {
+        val welt = Welt(jetzt = um(montag, 0, 6)).mit(spaetA, spaetB).dreiSchlummernd()
+        val vorkommenA = eigeneAlarmId(idA, sonntag)
+        val vorkommenB = eigeneAlarmId(idB, sonntag)
+        // Der Anker ueberlebt das zweite Schlummern: A schlummert mit der Weckzeit 23:58 vom SONNTAG,
+        // nicht mit 00:04 vom Montag, obwohl das die juengste geklingelte Zeit ist.
+        assertEquals(
+            mapOf(typWeckerId to um(sonntag, 23, 50), vorkommenA to um(sonntag, 23, 58), vorkommenB to um(sonntag, 23, 58)),
+            welt.schlummernd()
+        )
+
+        val ergebnis = welt.useCase.loeschen(idA)
+
+        assertEquals(VorgangsErgebnis.Erledigt(), ergebnis)
+        assertEquals(listOf(idB), welt.liste().map { it.id })
+        assertEquals(
+            "nur A abgebrochen - B (gleicher Name, eigen) und der Typ-Wecker „Spät“ schlummern weiter",
+            setOf(typWeckerId, vorkommenB),
+            welt.schlummernd().keys
+        )
+        assertTrue(
+            "abgebrochen erst nach dem Entfernen des Eintrags: ${welt.protokoll}",
+            welt.protokoll.indexOf("schlummer-ab:$vorkommenA") > welt.protokoll.lastIndexOf("store")
+        )
+    }
+
+    @Test
+    fun `gescheitertes Loeschen oder Ausschalten laesst den Schlummer stehen`() = runTest {
+        for (vorgang in listOf<suspend (Welt) -> VorgangsErgebnis>({ it.useCase.loeschen(idA) }, { it.useCase.aktivSetzen(idA, false) })) {
+            val welt = Welt(jetzt = um(montag, 0, 6)).mit(spaetA, spaetB).dreiSchlummernd()
+            val vorher = welt.merker
+            // Das Vorkommen von Montagnacht laesst sich nicht abbrechen: der Vorgang nimmt zurueck.
+            welt.abbruchScheitert = { it == eigeneAlarmId(idA, montag) }
+
+            val ergebnis = vorgang(welt)
+
+            assertTrue("Fehler sichtbar: $ergebnis", ergebnis is VorgangsErgebnis.Fehler)
+            assertEquals("A bleibt, wieder an", spaetA, welt.liste().first { it.id == idA })
+            assertEquals("ein zurueckgeholter Wecker mit totem Schlummer waere stumm", vorher, welt.merker)
+        }
+    }
+
+    @Test
+    fun `Ausschalten bricht den Schlummer ab, Aendern der Weckzeit und Einschalten nicht`() = runTest {
+        val welt = Welt(jetzt = um(montag, 0, 6)).mit(spaetA.copy(aktiv = false), spaetB).dreiSchlummernd()
+        val vorher = welt.merker
+
+        assertEquals(VorgangsErgebnis.Erledigt(), welt.useCase.aktivSetzen(idA, true))
+        assertEquals("Einschalten", vorher, welt.merker)
+        assertEquals(VorgangsErgebnis.Erledigt(), welt.useCase.aendern(spaetA.copy(weckzeit = LocalTime.of(23, 30))))
+        assertEquals("Aendern der Weckzeit", vorher, welt.merker)
+
+        assertEquals(VorgangsErgebnis.Erledigt(), welt.useCase.aktivSetzen(idA, false))
+
+        assertEquals(setOf(typWeckerId, eigeneAlarmId(idB, sonntag)), welt.schlummernd().keys)
+    }
+
+    @Test
+    fun `nicht sicher abgebrochen - erledigt, aber mit Hinweis statt stillem Erfolg`() = runTest {
+        for (vorgang in listOf<suspend (Welt) -> VorgangsErgebnis>({ it.useCase.loeschen(idA) }, { it.useCase.aktivSetzen(idA, false) })) {
+            val welt = Welt(jetzt = um(montag, 0, 6)).mit(spaetA).dreiSchlummernd()
+            welt.merkerUnlesbar = true
+
+            assertEquals(VorgangsErgebnis.Erledigt(EigeneWeckerUseCase.hinweisSchlummer("Spät")), vorgang(welt))
+        }
+    }
+
+    @Test
+    fun `Zuordnung ohne Anker - Tag der Schlummer-Zeit und der davor, nie ein anderer Wecker`() {
+        val ohneAnker = SnoozeEntry(id = eigeneAlarmId(idA, sonntag), triggerTime = um(montag, 0, 10), shiftName = "Spät (Manuell)", shiftStartTimeFormatted = "")
+
+        assertTrue(gehoertSnoozeZuEigenemWecker(ohneAnker, idA, zone))
+        assertTrue(!gehoertSnoozeZuEigenemWecker(ohneAnker, idB, zone))
+        assertTrue(
+            "zwei Tage nach der Weckzeit gehoert er nicht mehr dazu",
+            !gehoertSnoozeZuEigenemWecker(ohneAnker.copy(triggerTime = um(montag.plusDays(1), 0, 10)), idA, zone)
         )
     }
 }

@@ -102,6 +102,7 @@ fun MainContentScreen(
     onShowCalendarSelection: () -> Unit,
     onShowEventList: () -> Unit,
     onShowTypSeite: (String) -> Unit,
+    onShowOhneEintragSeite: () -> Unit,
     onShowHueSettings: () -> Unit,
     onShowDndSettings: () -> Unit,
     onShowOrtFuerTageslicht: () -> Unit
@@ -371,7 +372,6 @@ fun MainContentScreen(
                                 calendarViewModel.refreshData(forceRefresh = true)
                             }
                         },
-                        onTagFreigeben = alarmViewModel::tagFreigeben,
                         onZeitraumFreigeben = alarmViewModel::zeitraumFreigeben,
                         // Wie bei „Doch wecken“: der Bestand muss neu aus dem Kalender aufgebaut
                         // werden, denn „Dienst fällt aus“ hat die Wecker dieses Tages geloescht.
@@ -389,7 +389,11 @@ fun MainContentScreen(
                         onProbeStart = alarmViewModel::probehoerenStarten,
                         onProbeStopp = alarmViewModel::probehoerenStoppen,
                         // Dasselbe Blatt wie der Knopf der Uebersicht (der bleibt bis Etappe 7).
-                        onManuellerWecker = { showManualAlarmSheet = true }
+                        onManuellerWecker = { showManualAlarmSheet = true },
+                        // „Typ „<Name>“ einstellen“ im aufgeklappten Tag (#290): Zurueck fuehrt ueber die Typ-Liste
+                        // in diesen Tab (returnToTab = der gewaehlte Tab), wie aus dem Hue-Tab.
+                        onShowTypSeite = onShowTypSeite,
+                        onShowOhneEintragSeite = onShowOhneEintragSeite
                     )
                 }
                 MainTab.STATUS -> {

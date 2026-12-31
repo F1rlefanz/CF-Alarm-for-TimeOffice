@@ -18,7 +18,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,7 +43,6 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KopfKar
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.ListenUeberschrift
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.MANUELLER_WECKER_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.RundKnopf
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagDetails
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagKarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagesAktionen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WECKER_BEREICHE
@@ -54,6 +52,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.alsSkip
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.konfliktTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.leerzustandText
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.nichtWeckenHinweis
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagAufgeklappt
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagesCodes
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.spannenFuerTagesliste
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagesbandKopf
@@ -156,9 +155,7 @@ fun WeckerTabContent(
     onSkipNextAlarm: (angezeigtesZiel: Long) -> Unit,
     /** „Doch wecken“. */
     onCancelSkip: () -> Unit,
-    /** „Dienst fällt aus“. */
-    onTagFreigeben: (LocalDate) -> Unit,
-    /** #142 „Dienst fällt aus“ für einen Zeitraum. */
+    /** #142 „Dienst fällt aus“ für einen Zeitraum - auch für einen einzelnen Tag (der Monatskalender, #288). */
     onZeitraumFreigeben: (von: LocalDate, bis: LocalDate) -> Unit,
     /** „Zurücknehmen“. */
     onFreigabeZuruecknehmen: (LocalDate) -> Unit,
@@ -169,7 +166,14 @@ fun WeckerTabContent(
     onProbeStart: () -> Unit,
     onProbeStopp: () -> Unit,
     /** Der runde Knopf der Karte „Manueller Wecker“: dasselbe Blatt wie „Manueller Alarm“ der Übersicht. */
-    onManuellerWecker: () -> Unit
+    onManuellerWecker: () -> Unit,
+    /**
+     * „Typ „<Name>“ einstellen“ im aufgeklappten Tag (#290): die Typ-Seite dieses Typs. Zurück führt über die Typ-Liste
+     * in diesen Bereich (`returnToTab`, wie aus dem Hue-Bereich).
+     */
+    onShowTypSeite: (typId: String) -> Unit,
+    /** Dasselbe für die feste Zeile „Ohne Kalendereintrag“ (freigegebener Tag, Tag ohne Eintrag). */
+    onShowOhneEintragSeite: () -> Unit
 ) {
     val zone = ZoneId.systemDefault()
     val skipLage = skipState.alsSkipLage()
@@ -238,26 +242,23 @@ fun WeckerTabContent(
     // waehrend einer laeuft, kehrt jeder Tap wortlos zurueck. Also sind waehrenddessen ALLE
     // Knoepfe gesperrt, nicht nur der des laufenden Vorgangs.
     val gesperrt = skipState.isLoading || tagFreigabeState.isLoading
-    // #142: der Zeitraum-Dialog - offen oder zu, dazu der Beginn als Epochentag (null = ohne Beginn:
-    // der runde Knopf der Karte oeffnet leer, „Mehrere Tage …“ uebergibt seinen Tag). Beides
-    // ueberlebt das Drehen.
+    // #142: der Zeitraum-Dialog - offen oder zu; er ueberlebt das Drehen. Er oeffnet immer leer (der erste Tipp ist der
+    // Beginn): einen Beginn vorzuwaehlen gab es nur ueber „Mehrere Tage …“ im Blatt des Tages, das seit #290 entfallen ist.
     var zeitraumOffen by rememberSaveable { mutableStateOf(false) }
-    var zeitraumBeginn by rememberSaveable { mutableStateOf<Long?>(null) }
     val aktionen = TagesAktionen(
         gesperrt = gesperrt,
         skipLaeuft = skipState.isLoading,
         onNichtWecken = onSkipNextAlarm,
         onDochWecken = onCancelSkip,
-        onDienstFaelltAus = onTagFreigeben,
-        onZuruecknehmen = onFreigabeZuruecknehmen,
-        onMehrereTage = {
-            zeitraumBeginn = it.toEpochDay()
-            zeitraumOffen = true
-        }
+        onZuruecknehmen = onFreigabeZuruecknehmen
     )
 
-    // Der geoeffnete Tag als Epochentag: ein LocalDate laesst sich nicht im Bundle sichern.
+    // Der aufgeklappte Tag als Epochentag (#290): ein LocalDate laesst sich nicht im Bundle sichern, und der Epochentag
+    // ueberlebt Drehen und Dunkelmodus. Hoechstens EIN Tag ist offen, anfangs keiner.
     var offenerTag by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Es gibt KEINEN Aufraeumer fuer einen Tag, der aus der Liste verschwindet: waehrend eines Abgleichs fehlt ein Tag
+    // kurz (Wecker geloescht, neu gestellt), und ein Aufraeumer schloss dann die Karte unter dem Finger - ebenso direkt
+    // nach dem Drehen, solange die Liste noch leer ist. Ein veralteter Epochentag trifft keine Karte und schadet nicht.
 
     Column(
         modifier = Modifier
@@ -326,14 +327,11 @@ fun WeckerTabContent(
                         bedienung = {
                             // Oeffnet den Zeitraum-Dialog ohne Beginn (der erste Tipp ist der Beginn);
                             // gesperrt wie jeder Knopf der Karten, solange ein Vorgang laeuft (siehe
-                            // `gesperrt`).
+                            // `gesperrt`). Auch ein einzelner Tag wird hier freigegeben.
                             RundKnopf(
                                 symbol = Icons.Filled.EventBusy,
                                 beschreibung = DIENST_FAELLT_AUS_KNOPF,
-                                onClick = {
-                                    zeitraumBeginn = null
-                                    zeitraumOffen = true
-                                },
+                                onClick = { zeitraumOffen = true },
                                 enabled = !gesperrt
                             )
                         }
@@ -363,44 +361,29 @@ fun WeckerTabContent(
                         codes = codes,
                         baender = baender,
                         vorausschauTage = vorausschauTage,
-                        onOeffnen = { offenerTag = it.toEpochDay() }
+                        offenerTag = offenerTag,
+                        onUmschalten = { tag ->
+                            val epochentag = tag.toEpochDay()
+                            offenerTag = if (offenerTag == epochentag) null else epochentag
+                        },
+                        onShowTypSeite = onShowTypSeite,
+                        onShowOhneEintragSeite = onShowOhneEintragSeite
                     )
                 }
             }
         }
     }
 
-    offenerTag?.let { epochentag ->
-        val tag = tage.firstOrNull { it.datum.toEpochDay() == epochentag }
-        if (tag != null) {
-            TagDetails(
-                tag = tag,
-                heute = heute,
-                wirkungen = wirkungen,
-                aktionen = aktionen,
-                onSchliessen = { offenerTag = null }
-            )
-        } else {
-            // Der Tag ist aus der Liste verschwunden (Wecker verstrichen, Sync) - nicht wieder
-            // aufspringen lassen, falls er spaeter zurueckkommt.
-            LaunchedEffect(epochentag) { offenerTag = null }
-        }
-    }
-
     if (zeitraumOffen) {
         DienstFaelltAusDialog(
-            beginn = zeitraumBeginn?.let(LocalDate::ofEpochDay),
+            beginn = null,
             heute = heute,
             codes = codes,
             onFreigeben = { von, bis ->
                 zeitraumOffen = false
-                zeitraumBeginn = null
                 onZeitraumFreigeben(von, bis)
             },
-            onAbbrechen = {
-                zeitraumOffen = false
-                zeitraumBeginn = null
-            }
+            onAbbrechen = { zeitraumOffen = false }
         )
     }
 }
@@ -450,7 +433,10 @@ private fun GestellteWecker(
     codes: Map<LocalDate, String>,
     baender: Map<LocalDate, Tagesband>?,
     vorausschauTage: Int,
-    onOeffnen: (LocalDate) -> Unit
+    offenerTag: Long?,
+    onUmschalten: (LocalDate) -> Unit,
+    onShowTypSeite: (typId: String) -> Unit,
+    onShowOhneEintragSeite: () -> Unit
 ) {
     ListenUeberschrift(WeckerBereich.GESTELLTE_WECKER.titel)
     val konflikte = remember(tage, baender) { baender?.let { konfliktTexte(tage.map { t -> t.datum }, it) }.orEmpty() }
@@ -470,8 +456,11 @@ private fun GestellteWecker(
                     kopf = tagesbandKopf(tag, codes[tag.datum], config),
                     band = baender?.get(tag.datum),
                     konflikt = konflikte[tag.datum],
+                    aufgeklappt = tagAufgeklappt(tag, baender?.get(tag.datum), config),
+                    offen = offenerTag == tag.datum.toEpochDay(),
                     aktionen = aktionen,
-                    onOeffnen = { onOeffnen(tag.datum) }
+                    onUmschalten = { onUmschalten(tag.datum) },
+                    onTypOeffnen = { typId -> if (typId != null) onShowTypSeite(typId) else onShowOhneEintragSeite() }
                 )
             }
         }

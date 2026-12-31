@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
@@ -12,24 +13,21 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -56,11 +54,11 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Ereignis
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Spur
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Tagesband
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.CompactContentPadding
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.KnopfZeile
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LEISTE_HOEHE_DP
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LeistenFarben
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.MIN_BREITE_ANTEIL
@@ -71,10 +69,10 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.CodeMarke
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.warning
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.theme.SpacingConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.FreigabeArt
-import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SchichtWirkung
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SchichttypTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.WeckerEintrag
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.TagesSchicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.WeckerTag
-import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.alsText
 import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
@@ -82,10 +80,12 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Was eine Tageskarte und das Bottom-Sheet bedienen koennen. Die Aktionen rufen die BESTEHENDEN
- * ViewModel-Funktionen; [gesperrt] spiegelt deren gemeinsame Wiedereintrittssperre
- * (`skipVorgangLaeuft`) - ein Knopf, der bedienbar aussieht und still nichts tut, ist schlimmer
- * als ein ausgegrauter.
+ * Was eine Tageskarte bedienen kann. Die Aktionen rufen die BESTEHENDEN ViewModel-Funktionen; [gesperrt] spiegelt
+ * deren gemeinsame Wiedereintrittssperre (`skipVorgangLaeuft`) - ein Knopf, der bedienbar aussieht und still nichts
+ * tut, ist schlimmer als ein ausgegrauter.
+ *
+ * „Dienst fällt aus“ gibt es nicht mehr je Tag: der runde Knopf der Karte oben im Bereich oeffnet den
+ * Monatskalender (#288), der auch einzelne Tage freigibt.
  */
 internal class TagesAktionen(
     val gesperrt: Boolean,
@@ -93,10 +93,7 @@ internal class TagesAktionen(
     val skipLaeuft: Boolean,
     val onNichtWecken: (angezeigtesZiel: Long) -> Unit,
     val onDochWecken: () -> Unit,
-    val onDienstFaelltAus: (LocalDate) -> Unit,
-    val onZuruecknehmen: (LocalDate) -> Unit,
-    /** #142: oeffnet den Zeitraum-Dialog mit diesem Tag als Beginn. */
-    val onMehrereTage: (LocalDate) -> Unit
+    val onZuruecknehmen: (LocalDate) -> Unit
 )
 
 /**
@@ -137,7 +134,7 @@ internal fun tagesbandKopf(tag: WeckerTag, code: String?, config: ShiftConfig?):
 
     // Ein EIGENER Wecker ist kein Dienst des Tages: `WeckerTag.schichten` fuehrt auch seinen Typ (mit „(Manuell)“,
     // wenn kein Dienst desselben Namens am Tag steht) - er faellt nicht aus und gibt dem Tag keinen Namen.
-    val dienstSchichten = tag.schichten.filterNot { it.name.endsWith(MANUELLER_ALARM_SUFFIX) }
+    val dienstSchichten = dienstSchichtenDesTages(tag)
     val dienste = dienstSchichten.map { typName(it.name) }.distinct()
     val ohneEintragTyp = tag.eintraege.filterIsInstance<WeckerEintrag.Wecker>()
         .firstOrNull { AlarmUseCase.istOhneEintragWecker(it.alarm) }
@@ -195,17 +192,105 @@ internal fun konfliktTexte(tage: List<LocalDate>, baender: Map<LocalDate, Tagesb
     return ergebnis
 }
 
+// ---- Der aufgeklappte Tag (Umbau #290, Prototyp `woche`: `d.offen`) -------------------------------------------
+
+/**
+ * „Typ „<Name>“ einstellen“ (Prototyp `typOeffnen`). [typId] ist die id des Schichttyps, `null` = die feste Zeile
+ * „Ohne Kalendereintrag“ (eine eigene Seite, keine `ShiftDefinition`).
+ */
+internal data class TypLink(val name: String, val typId: String?) {
+    val text: String get() = typEinstellenText(name)
+}
+
+internal fun typEinstellenText(name: String): String = "Typ „$name“ einstellen"
+
+/** Prototyp `keineEvents`. */
+internal const val KEINE_EREIGNISSE: String = "An diesem Tag passiert nichts."
+
+/** Prototyp `zuruecknehmen`: die Zeile an einem Tag, den der Nutzer selbst freigegeben hat (HAND). */
+internal const val ZURUECKNEHMEN_ZEILE: String = "Zurücknehmen – Dienst findet doch statt"
+
+/**
+ * Dieselbe Zeile an einem Tag mit BEIDEN Quellen: der Dienst findet dort NICHT statt, laut Kalender bleibt der Tag
+ * frei (#142) - „Dienst findet doch statt“ stuende dort falsch. Der Satz darunter ([BEIDE_KNOPF_HINWEIS]) sagt es.
+ */
+internal const val ZURUECKNEHMEN_ZEILE_BEIDE: String = "Zurücknehmen – nur deine Freigabe"
+
+/**
+ * Was ein aufgeklappter Tag zeigt, in der Reihenfolge der Spec (3.4, Prototyp 492-499): Ereignisse, dann
+ * „Zurücknehmen“, dann der Typ-Link.
+ *
+ * @param ereignisse die Ereignisse des Tages aus dem Band (#285); `null` = nicht gerechnet (kein Band: Quellen noch
+ *   nicht gelesen, Pause, Automatik aus) - dann steht weder eine Liste noch „An diesem Tag passiert nichts.“, denn
+ *   die Aussage „nichts“ waere ungeprueft. Dasselbe gilt, wenn eine Spur des Bandes unlesbar war ([nichtLesbar]): die
+ *   Karte sagt dann „Gerade nicht lesbar: …“, und „An diesem Tag passiert nichts.“ darunter widerspraeche ihr.
+ * @param zuruecknehmen die Beschriftung der Zeile oder `null`, wo es nichts zurueckzunehmen gibt. Den
+ *   Kalender-Schluessel schreibt allein der Sync - an einem NUR vom Kalender freigegebenen Tag gibt es die Zeile nicht.
+ * @param erklaerungen Saetze an der Zeile bzw. an ihrer Stelle (BEIDE: unter ihr, KALENDER: statt ihr).
+ */
+internal data class TagAufgeklappt(
+    val ereignisse: List<Ereignis>?,
+    /** Eine Spur des Bandes liess sich nicht lesen: die Liste ist dann unvollstaendig, „nichts“ waere ungeprueft. */
+    val nichtLesbar: Boolean,
+    val zuruecknehmen: String?,
+    val erklaerungen: List<String>,
+    val typLinks: List<TypLink>
+) {
+    val keineEreignisse: Boolean get() = ereignisse != null && ereignisse.isEmpty() && !nichtLesbar
+}
+
+/**
+ * Die Dienste des Tages: was `WeckerTag.schichten` nennt, ohne die EIGENEN Wecker (Suffix „(Manuell)“) - sie sind
+ * kein Dienst des Tages. [tagesbandKopf] und [typLinksDesTages] lesen dieselbe Liste, damit Name und Link nie
+ * auseinanderlaufen.
+ */
+private fun dienstSchichtenDesTages(tag: WeckerTag): List<TagesSchicht> =
+    tag.schichten.filterNot { it.name.endsWith(MANUELLER_ALARM_SUFFIX) }
+
+/**
+ * PURE, TESTBAR: der Typ-Link je Tag. Ein Dienst: sein Typ; zwei Dienste: je Typ ein Link; ein freigegebener Tag und
+ * ein Tag ohne Dienst: die feste Zeile „Ohne Kalendereintrag“ (SPEC E5, Issue #290). Ein Dienst, dessen Typ sich nicht
+ * mehr finden laesst (geloescht, Konfiguration noch nicht gelesen), bekommt KEINEN Link: ein Link, der nirgends
+ * hinfuehrt, oder einer zum falschen Typ ist schlimmer als keiner. Gefunden wird wie in [tagesbandKopf].
+ */
+internal fun typLinksDesTages(tag: WeckerTag, config: ShiftConfig?): List<TypLink> {
+    val festeZeile = TypLink(SchichttypTexte.FESTE_ZEILE, null)
+    if (tag.freigegeben) return listOf(festeZeile)
+    val dienste = dienstSchichtenDesTages(tag)
+    if (dienste.isEmpty()) return listOf(festeZeile)
+    return dienste
+        .mapNotNull { config?.findDefinitionFor(reinerSchichtname(it.name)) }
+        .distinctBy { it.id }
+        .map { TypLink(it.name, it.id) }
+}
+
+/** PURE, TESTBAR: was der aufgeklappte [tag] zeigt - siehe [TagAufgeklappt]. */
+internal fun tagAufgeklappt(tag: WeckerTag, band: Tagesband?, config: ShiftConfig?): TagAufgeklappt {
+    val zuruecknehmen = when (tag.freigabe) {
+        FreigabeArt.HAND -> ZURUECKNEHMEN_ZEILE
+        FreigabeArt.BEIDE -> ZURUECKNEHMEN_ZEILE_BEIDE
+        FreigabeArt.KALENDER, null -> null
+    }
+    // Der Text wandert mit dem Knopf, an dem er stand (Skill: ein Hinweis zu einem Knopf steht unter DIESEM Knopf).
+    val erklaerungen = when (tag.freigabe) {
+        FreigabeArt.BEIDE -> listOf(BEIDE_KNOPF_HINWEIS)
+        FreigabeArt.KALENDER -> listOf(KRANK_KALENDER_KURZ, KRANK_KALENDER_ZURUECK)
+        FreigabeArt.HAND, null -> emptyList()
+    }
+    return TagAufgeklappt(band?.ereignisse, band?.nichtLesbar?.isNotEmpty() == true, zuruecknehmen, erklaerungen, typLinksDesTages(tag, config))
+}
+
 /**
  * Eine Karte je Tag (Prototyp `woche`): Kopf mit Code-Chip, Datum und Name, darunter das Band von 0 bis 24 Uhr mit der
  * Achse und - nur wenn zwei Tage dieselbe Nacht wollen - der Konflikttext in Warnfarbe. Darunter bleiben, was der Nutzer
- * bedient: je Wecker die Zeile mit „Nicht wecken“/„Doch wecken“ und die Freigabe des Tages. Antippen oeffnet das
- * Bottom-Sheet ([TagDetails]).
+ * bedient: je Wecker die Zeile mit „Nicht wecken“/„Doch wecken“. Antippen klappt die Karte auf ([offen], hoechstens
+ * eine zugleich - das haelt der Aufrufer): die Ereignisse des Tages, „Zurücknehmen“ und „Typ „<Name>“ einstellen“.
  *
  * @param konflikt der Satz zum Dimm-Konflikt dieses Tages ([konfliktTexte]) oder `null`.
  * @param band `null` = kein Band: noch nicht gerechnet, oder es gilt Pause bzw. Automatik aus (dann wirkt weder Dimmer
  *   noch „Nicht stören“, und ein Band zeigte, was der Backstop verhindert).
+ * @param onTypOeffnen der Typ-Link: die id des Schichttyps, bzw. `null` fuer die feste Zeile „Ohne Kalendereintrag“.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TagKarte(
     tag: WeckerTag,
@@ -213,15 +298,22 @@ internal fun TagKarte(
     kopf: TagesbandKopf,
     band: Tagesband?,
     konflikt: String?,
+    aufgeklappt: TagAufgeklappt,
+    offen: Boolean,
     aktionen: TagesAktionen,
-    onOeffnen: () -> Unit
+    onUmschalten: () -> Unit,
+    onTypOeffnen: (typId: String?) -> Unit
 ) {
     val ueberschrift = tagUeberschrift(tag.datum)
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clip(CardDefaults.shape)
-            .clickable(onClickLabel = "Details zu $ueberschrift", role = Role.Button, onClick = onOeffnen),
+            .clickable(
+                onClickLabel = if (offen) "Details zu $ueberschrift schließen" else "Details zu $ueberschrift",
+                role = Role.Button,
+                onClick = onUmschalten
+            ),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         // Ein freigegebener Tag wird ADDITIV gezeigt (Rand statt Erhebung), nie durch Wegnehmen
         // der Flaeche - Skill cfalarm-ui-und-navigation.
@@ -234,7 +326,7 @@ internal fun TagKarte(
                 .padding(SpacingConstants.PADDING_CARD),
             verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL)
         ) {
-            TagesbandKopfZeile(tag, heute, kopf)
+            TagesbandKopfZeile(tag, heute, kopf, offen)
 
             if (band != null) {
                 TagesBand(band)
@@ -249,59 +341,77 @@ internal fun TagKarte(
                 EintragZeile(eintrag, mehrereSchichten, aktionen)
             }
 
-            // #142: je Quelle eigener Text. „Zurücknehmen“ nur, wo es eine eigene Freigabe gibt -
-            // den Kalender-Schluessel schreibt allein der Sync, ein Knopf dort taete nichts.
-            when (tag.freigabe) {
-                FreigabeArt.HAND -> InhaltUndBedienung(
-                    inhalt = { modifier ->
-                        Text(
-                            DIENST_FAELLT_AUS_KURZ,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = modifier
-                        )
-                    },
-                    untereinanderAusrichtung = Alignment.Start
-                ) {
-                    KartenKnopf(
-                        text = "Zurücknehmen",
-                        laeuft = false,
-                        enabled = !aktionen.gesperrt,
-                        onClick = { aktionen.onZuruecknehmen(tag.datum) }
-                    )
-                }
-                FreigabeArt.KALENDER -> {
-                    GedaempfterText(KRANK_KALENDER_KURZ)
-                    GedaempfterText(KRANK_KALENDER_ZURUECK)
-                }
-                FreigabeArt.BEIDE -> {
-                    InhaltUndBedienung(
-                        inhalt = { modifier -> GedaempfterText(KRANK_KALENDER_KURZ, modifier) },
-                        untereinanderAusrichtung = Alignment.Start
-                    ) {
-                        KartenKnopf(
-                            text = "Zurücknehmen",
-                            laeuft = false,
-                            enabled = !aktionen.gesperrt,
-                            onClick = { aktionen.onZuruecknehmen(tag.datum) }
-                        )
-                    }
-                    // Direkt unter dem Knopf (Skill: ein Hinweis zu einem Knopf steht unter IHM).
-                    GedaempfterText(BEIDE_KNOPF_HINWEIS)
-                }
-                null -> Unit
-            }
+            if (offen) AufgeklappterTag(tag, aufgeklappt, aktionen, onTypOeffnen)
         }
     }
 }
 
 /**
+ * Der aufgeklappte Teil (Prototyp 492-499): die Ereignisse mit Zeit und Farbpunkt der Spur (dieselben Farben wie die
+ * Legende), oder „An diesem Tag passiert nichts.“; dann „Zurücknehmen“ (nur an einem freigegebenen Tag, den der
+ * Nutzer selbst freigegeben hat) und je Typ des Tages „Typ „<Name>“ einstellen“.
+ */
+@Composable
+private fun AufgeklappterTag(
+    tag: WeckerTag,
+    anzeige: TagAufgeklappt,
+    aktionen: TagesAktionen,
+    onTypOeffnen: (typId: String?) -> Unit
+) {
+    val dunkel = isSystemInDarkTheme()
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    anzeige.ereignisse?.forEach { ereignis ->
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_MEDIUM),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                ereignis.zeit,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.ExtraBold
+            )
+            Box(
+                Modifier
+                    .padding(top = 4.dp)
+                    .size(12.dp)
+                    .background(LeistenFarben.farbe(ereignis.spur, dunkel), CircleShape)
+            )
+            Text(ereignis.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        }
+    }
+    if (anzeige.keineEreignisse) GedaempfterText(KEINE_EREIGNISSE)
+
+    anzeige.zuruecknehmen?.let { text ->
+        AktionsZeile(text, enabled = !aktionen.gesperrt) { aktionen.onZuruecknehmen(tag.datum) }
+    }
+    anzeige.erklaerungen.forEach { GedaempfterText(it) }
+
+    anzeige.typLinks.forEach { link -> AktionsZeile(link.text, enabled = true) { onTypOeffnen(link.typId) } }
+}
+
+/** Eine Zeile, die etwas ausloest (Prototyp `.row`): wie der Link der Typ-Seite, mindestens 48 dp hoch. */
+@Composable
+private fun AktionsZeile(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = if (enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(vertical = SpacingConstants.SPACING_MEDIUM)
+    )
+}
+
+/**
  * Die Kopfzeile (Prototyp `.tagkopf`): Code-Chip in der Farbe der Kategorie, Datum (fett) mit „heute“/„morgen“ und
- * darunter klein der Name; rechts ein Pfeil, denn die Karte oeffnet ihr Blatt.
+ * darunter klein der Name; rechts ein Pfeil, der den Zustand zeigt: nach unten = zu, nach oben = aufgeklappt.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagesbandKopfZeile(tag: WeckerTag, heute: LocalDate, kopf: TagesbandKopf) {
+private fun TagesbandKopfZeile(tag: WeckerTag, heute: LocalDate, kopf: TagesbandKopf, offen: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -332,7 +442,11 @@ private fun TagesbandKopfZeile(tag: WeckerTag, heute: LocalDate, kopf: Tagesband
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(
+            if (offen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -406,38 +520,6 @@ private fun BandAchse(anteile: List<Pair<Int, Float>>) {
         layout(breite, platten.maxOf { it.height }) {
             platten.forEachIndexed { i, p -> p.placeRelative((breite * anteile[i].second).roundToInt() - p.width / 2, 0) }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TagKopf(tag: WeckerTag, heute: LocalDate) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL),
-        verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_EXTRA_SMALL),
-        itemVerticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            tagUeberschrift(tag.datum),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        relativerTag(tag.datum, heute)?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        // #142: BEIDE traegt das Kalender-Etikett - wirksam bleibt der Tag, solange der Termin steht.
-        when (tag.freigabe) {
-            FreigabeArt.HAND -> Etikett(DIENST_FAELLT_AUS_ETIKETT, EtikettTon.GEDAEMPFT)
-            FreigabeArt.KALENDER, FreigabeArt.BEIDE -> Etikett(KRANK_KALENDER_ETIKETT, EtikettTon.GEDAEMPFT)
-            null -> Unit
-        }
-    }
-    if (tag.schichten.isNotEmpty()) {
-        Text(
-            schichtenText(tag.schichten, ZoneId.systemDefault()),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -536,175 +618,6 @@ private fun KartenKnopf(text: String, laeuft: Boolean, enabled: Boolean, onClick
                 modifier = Modifier.alpha(if (laeuft) 0f else 1f)
             )
             if (laeuft) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        }
-    }
-}
-
-/**
- * Das Bottom-Sheet eines Tages: die Wecker, je Dienst die Wirkungen (aus [SchichtFolgen.alsText],
- * derselben Zeile wie bei den Schichttypen - keine Nachbildung) und „Dienst fällt aus“ bzw.
- * „Zurücknehmen“ mit der Erklaerung direkt am Knopf.
- *
- * `ModalBottomSheet` ist ein eigenes Fenster und behandelt Zurueck selbst - ein neuer
- * `NavigationState` entsteht dadurch nicht.
- *
- * @param onSchliessen nach jeder Aktion: deren Ausgang (Hinweis im Tab) steht unter dem Sheet.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TagDetails(
-    tag: WeckerTag,
-    heute: LocalDate,
-    wirkungen: Map<String, SchichtWirkung>,
-    aktionen: TagesAktionen,
-    onSchliessen: () -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onSchliessen,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = SpacingConstants.PADDING_SCREEN_HORIZONTAL)
-                .padding(bottom = SpacingConstants.SPACING_LARGE)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_MEDIUM)
-        ) {
-            TagKopf(tag, heute)
-
-            tag.eintraege.forEach { eintrag ->
-                val titel = when (eintrag) {
-                    is WeckerEintrag.Wecker -> "Wecker ${uhrzeit(eintrag.uhrzeit)}"
-                    is WeckerEintrag.Uebersprungen -> "Wecker ${uhrzeit(eintrag.uhrzeit)}"
-                    is WeckerEintrag.Schlummert -> "Schlummert bis ${uhrzeit(eintrag.uhrzeit)}"
-                }
-                InhaltUndBedienung(
-                    inhalt = { modifier ->
-                        Column(modifier = modifier) {
-                            Text(titel, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                weckerBeschreibung(eintrag),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    untereinanderAusrichtung = Alignment.Start
-                ) {
-                    when {
-                        eintrag is WeckerEintrag.Wecker && eintrag.nichtWeckenMoeglich -> KartenKnopf(
-                            text = "Nicht wecken",
-                            laeuft = aktionen.skipLaeuft,
-                            enabled = !aktionen.gesperrt,
-                            onClick = {
-                                aktionen.onNichtWecken(eintrag.triggerTime)
-                                onSchliessen()
-                            }
-                        )
-                        eintrag is WeckerEintrag.Uebersprungen -> KartenKnopf(
-                            text = "Doch wecken",
-                            laeuft = aktionen.skipLaeuft,
-                            enabled = !aktionen.gesperrt,
-                            onClick = {
-                                aktionen.onDochWecken()
-                                onSchliessen()
-                            }
-                        )
-                    }
-                }
-            }
-
-            WirkungenDesTages(tag, wirkungen)
-
-            HorizontalDivider()
-
-            when (tag.freigabe) {
-                FreigabeArt.HAND, FreigabeArt.BEIDE -> {
-                    Text(
-                        // #142: bei BEIDEN Quellen sagt der Text, dass der Tag trotzdem frei bleibt.
-                        if (tag.freigabe == FreigabeArt.BEIDE) ZURUECKNEHMEN_ERKLAERUNG_BEIDE else ZURUECKNEHMEN_ERKLAERUNG,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            aktionen.onZuruecknehmen(tag.datum)
-                            onSchliessen()
-                        },
-                        enabled = !aktionen.gesperrt
-                    ) { Text("Zurücknehmen") }
-                }
-                // #142: kein Knopf - den Kalender-Schluessel schreibt allein der Sync.
-                FreigabeArt.KALENDER -> {
-                    Text(KRANK_KALENDER_ERKLAERUNG, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        KRANK_KALENDER_ZURUECK,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                null -> {
-                    Text("Dienst fällt aus", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        DIENST_FAELLT_AUS_ERKLAERUNG,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    // KnopfZeile statt Row + weight: bei 320 dp mit Schrift 1,3 stehen die beiden
-                    // Knoepfe untereinander, statt „Mehrere T…“ zu kuerzen (Skill UI).
-                    KnopfZeile {
-                        OutlinedButton(
-                            onClick = {
-                                aktionen.onDienstFaelltAus(tag.datum)
-                                onSchliessen()
-                            },
-                            enabled = !aktionen.gesperrt
-                        ) { Text("Dienst fällt aus") }
-                        // #142: derselbe Anlass fuer mehrere Tage - der Dialog beginnt mit DIESEM Tag.
-                        OutlinedButton(
-                            onClick = {
-                                aktionen.onMehrereTage(tag.datum)
-                                onSchliessen()
-                            },
-                            enabled = !aktionen.gesperrt
-                        ) { Text(MEHRERE_TAGE_KNOPF) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Je bekanntem Dienst des Tages die Statuszeile der Schichttypen. Ein freigegebener Tag hat keine
- * Wirkungen mehr (`FreieTageStore.filtereSpannen`) - dort steht nichts, statt einer Zeile, die
- * nicht eintritt.
- */
-@Composable
-private fun WirkungenDesTages(tag: WeckerTag, wirkungen: Map<String, SchichtWirkung>) {
-    if (tag.freigegeben) return
-    val bekannte = tag.schichten
-        .map { reinerSchichtname(it.name) }
-        .distinct()
-        .mapNotNull { name -> wirkungen[name]?.let { name to it } }
-    if (bekannte.isEmpty()) return
-
-    Column(verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL)) {
-        Text("Was der Dienst sonst auslöst", style = MaterialTheme.typography.titleSmall)
-        bekannte.forEach { (name, wirkung) ->
-            Text(
-                if (bekannte.size > 1) "$name: ${wirkung.folgen.alsText()}" else wirkung.folgen.alsText(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (wirkung.definition.isOnCall) {
-                Text(
-                    RUFBEREITSCHAFT_BESCHREIBUNG,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
     }
 }

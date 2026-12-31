@@ -610,6 +610,14 @@ class AlarmMaintenanceService : Service() {
 
     @Inject lateinit var wartungStoerungPrefs: WartungStoerungPrefs
 
+    /**
+     * #291: Setter-Injektion mit Default statt `lateinit` - die Tests, die diesen Dienst per
+     * `AlarmMaintenanceService().apply { ... }` bauen, bleiben so unveraendert.
+     */
+    @set:Inject
+    var eigeneWeckerAbgleich: com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher =
+        com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher.KEINER
+
     @Inject lateinit var wartungNetzNachholer: WartungNetzNachholer
 
     @Inject
@@ -1420,6 +1428,18 @@ class AlarmMaintenanceService : Service() {
         // Auswahl: nichts abgleichen, der Abruf unten entscheidet.
         calendarSelectionRepository.getCurrentSelectedCalendarIds().onSuccess { auswahl ->
             kalenderWarnung { gleicheAuswahlAb(auswahl) }
+        }
+
+        // STEP 0c: EIGENE WECKER (#291) - UNABHAENGIG VOM KALENDER, deshalb vor jedem Ausstieg
+        // darunter (Token gescheitert, keine Auswahl, Abruf gescheitert, leere oder unvollstaendige
+        // Liste). Hinter dem Pause-Gate; seine eigenen Gates prueft der Abgleich selbst. Er wirft
+        // nie - das try/catch schuetzt die Wartung trotzdem vor einem kuenftigen Wurf.
+        try {
+            eigeneWeckerAbgleich.abgleichen("6h-Wartung")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(LogTags.MAINTENANCE, "Abgleich der eigenen Wecker fehlgeschlagen", e)
         }
 
         // STEP 1: TOKEN REFRESH

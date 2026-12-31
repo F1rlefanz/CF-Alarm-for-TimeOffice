@@ -239,7 +239,10 @@ class EigeneWeckerAbgleich internal constructor(
         val skip = skipStatus()
         val gestelltInDiesemLauf = mutableListOf<Int>()
         for (neu in soll.values.sortedBy { it.triggerTime }) {
-            if (neu.triggerTime >= bis) continue // jenseits der Vorausschau: nur beurteilt
+            // Jenseits der Vorausschau wird nichts NEU gestellt - ein dort schon stehendes, aber
+            // geaendertes Vorkommen (Zeit, Name, stumm) wird dagegen ueberschrieben: sonst bliebe
+            // der alte Stand gespeichert und scharf, bis die neue Zeit ins Fenster rueckt.
+            if (neu.triggerTime >= bis && ist[neu.id].let { it == null || it == neu }) continue
             if (AlarmUseCase.istUebersprungen(skip, neu)) {
                 uebersprungen += "nicht wecken ${neu.formattedTime}"
                 continue

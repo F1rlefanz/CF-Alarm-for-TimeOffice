@@ -214,6 +214,25 @@ class EigeneWeckerAbgleichTest {
     // ------------------------------------------------------------------ Raeumen
 
     @Test
+    fun `ein geaendertes Vorkommen hinter einer verkleinerten Vorausschau wird ueberschrieben, nicht stehen gelassen`() = runTest {
+        // Gestellt bei grosser Vorausschau (Montag in zwei Wochen, 06:00 laut), jetzt 7 Tage - und
+        // der Wecker ist auf 05:00 und stumm geaendert. Gleiche Kennung (Datum + Wecker-id).
+        val alt = vorkommenVon(moMiFr, montag.plusDays(14))
+        val geaendert = moMiFr.copy(weckzeit = LocalTime.of(5, 0), stumm = true)
+        val l = lauf(liste = Result.success(listOf(geaendert)), bestand = Bestand(listOf(alt)), tage = 7)
+
+        l.abgleich.abgleichen("Test")
+
+        val erwartet = vorkommenVon(geaendert, montag.plusDays(14))
+        assertEquals(alt.id, erwartet.id)
+        assertEquals("der alte Stand ist ersetzt", erwartet, l.bestand.alarme.single { it.id == alt.id })
+        assertTrue("und neu armiert: ${l.bestand.protokoll}", "arm:${alt.id}" in l.bestand.protokoll)
+        // Was hinter der Vorausschau NICHT im Bestand steht, wird weiterhin nicht gestellt (Mi/Fr der zweiten Woche).
+        val zweiteWoche = listOf(montag.plusDays(9), montag.plusDays(11)).map { vorkommenVon(geaendert, it).id }
+        assertTrue(l.bestand.alarme.none { it.id in zweiteWoche })
+    }
+
+    @Test
     fun `Loeschen raeumt jedes kuenftige Vorkommen - erst cancel, dann delete`() = runTest {
         val l = lauf(liste = Result.success(emptyList()), bestand = Bestand(listOf(mo, mi, fr)))
 

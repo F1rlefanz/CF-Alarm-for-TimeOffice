@@ -313,6 +313,22 @@ class EigeneWeckerUseCaseTest {
     }
 
     @Test
+    fun `scheitert auch das Stellen des vorigen Stands, behauptet die Meldung ihn nicht`() = runTest {
+        val welt = Welt().mit(moMiFr)
+        val mittwoch = montag.plusDays(2).toString().replace("-", "")
+        // Mittwoch laesst sich gar nicht mehr stellen - weder neu noch alt.
+        welt.stellenScheitert = { it.shiftId.endsWith(mittwoch) }
+
+        val ergebnis = welt.useCase.aendern(moMiFr.copy(weckzeit = LocalTime.of(7, 0)))
+
+        assertTrue(ergebnis is VorgangsErgebnis.Fehler)
+        val meldung = (ergebnis as VorgangsErgebnis.Fehler).meldung
+        assertTrue("kein „gilt wieder“: $meldung", !meldung.contains("gilt wieder"))
+        assertTrue(meldung, meldung.contains("nicht bestätigen"))
+        assertEquals("gespeichert ist der vorige Stand", listOf(moMiFr), welt.liste())
+    }
+
+    @Test
     fun `Aendern und Ein-Aus gleichen sofort ab`() = runTest {
         val welt = Welt().mit(moMiFr)
 

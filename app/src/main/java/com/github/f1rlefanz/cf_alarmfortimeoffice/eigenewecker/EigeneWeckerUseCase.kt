@@ -173,11 +173,14 @@ class EigeneWeckerUseCase internal constructor(
                 // beim Raeumen nicht vor: ausgeschaltet wird immer am Bestand nachgesehen.)
                 val grund = (pruefung as? Pruefung.Mangel)?.grund ?: ABGLEICH_AUSGESETZT
                 Logger.w(LogTags.ALARM, "⚠️ EIGENER WECKER: Loeschen $id gescheitert ($grund) - voriger Stand zurueck")
-                val zurueck = stelleWiederHer(vorher, "Loeschen zurueckgenommen")
-                VorgangsErgebnis.Fehler(
-                    "Der Wecker „${vorher.name}“ ließ sich nicht löschen: $grund." +
-                        if (zurueck) " Er bleibt bestehen." else NICHT_ZURUECKGESCHRIEBEN
-                )
+                val zurueck = when (stelleWiederHer(vorher, "Loeschen zurueckgenommen")) {
+                    Wiederherstellung.GESTELLT -> " Er bleibt bestehen."
+                    Wiederherstellung.GESPEICHERT -> " Er bleibt gespeichert und wird gestellt, sobald das wieder möglich ist."
+                    Wiederherstellung.NICHT_GESTELLT ->
+                        " Er bleibt gespeichert; dass er gestellt ist, ließ sich nicht bestätigen – bitte die Liste prüfen."
+                    Wiederherstellung.NICHT_GESCHRIEBEN -> NICHT_ZURUECKGESCHRIEBEN
+                }
+                VorgangsErgebnis.Fehler("Der Wecker „${vorher.name}“ ließ sich nicht löschen: $grund.$zurueck")
             }
         }
     }
@@ -196,11 +199,15 @@ class EigeneWeckerUseCase internal constructor(
             Pruefung.Ausgesetzt -> VorgangsErgebnis.Erledigt(hinweis = gateHinweis())
             is Pruefung.Mangel -> {
                 Logger.w(LogTags.ALARM, "⚠️ EIGENER WECKER: Aenderung ${neu.id} gescheitert (${pruefung.grund}) - voriger Stand zurueck")
-                val zurueck = stelleWiederHer(vorher, "Aenderung zurueckgenommen")
-                VorgangsErgebnis.Fehler(
-                    "Die Änderung an „${vorher.name}“ ließ sich nicht stellen: ${pruefung.grund}." +
-                        if (zurueck) " Es gilt wieder der vorige Stand." else NICHT_ZURUECKGESCHRIEBEN
-                )
+                val zurueck = when (stelleWiederHer(vorher, "Aenderung zurueckgenommen")) {
+                    Wiederherstellung.GESTELLT -> " Es gilt wieder der vorige Stand."
+                    Wiederherstellung.GESPEICHERT ->
+                        " Der vorige Stand ist gespeichert und wird gestellt, sobald das wieder möglich ist."
+                    Wiederherstellung.NICHT_GESTELLT ->
+                        " Der vorige Stand ist gespeichert; dass er gestellt ist, ließ sich nicht bestätigen – bitte die Liste prüfen."
+                    Wiederherstellung.NICHT_GESCHRIEBEN -> NICHT_ZURUECKGESCHRIEBEN
+                }
+                VorgangsErgebnis.Fehler("Die Änderung an „${vorher.name}“ ließ sich nicht stellen: ${pruefung.grund}.$zurueck")
             }
         }
     }
@@ -223,16 +230,28 @@ class EigeneWeckerUseCase internal constructor(
         return Pruefung.Stimmt
     }
 
-    /** Schreibt [vorher] zurueck und gleicht erneut ab. `false` = nicht zurueckgeschrieben. */
-    private suspend fun stelleWiederHer(vorher: EigenerWecker, anlass: String): Boolean {
+    /**
+     * Schreibt [vorher] zurueck, gleicht erneut ab und sieht am Bestand nach - die Meldung sagt nur,
+     * was stimmt: scheitert das Stellen dauerhaft, hat der Abgleich auch das alte Vorkommen
+     * zurueckgenommen, und „es gilt wieder der vorige Stand“ waere ein stummer Wecker mit Zusage.
+     */
+    private suspend fun stelleWiederHer(vorher: EigenerWecker, anlass: String): Wiederherstellung {
         val geschrieben = store.aendern(vorher)
         if (geschrieben.isFailure) {
             Logger.e(LogTags.ALARM, "EIGENER WECKER: voriger Stand von ${vorher.id} nicht zurueckgeschrieben", geschrieben.exceptionOrNull())
-            return false
+            return Wiederherstellung.NICHT_GESCHRIEBEN
         }
-        abgleicher.abgleichen(anlass)
-        return true
+        return when (val pruefung = gleicheAbUndPruefe(vorher, anlass)) {
+            Pruefung.Stimmt -> Wiederherstellung.GESTELLT
+            Pruefung.Ausgesetzt -> Wiederherstellung.GESPEICHERT
+            is Pruefung.Mangel -> {
+                Logger.e(LogTags.ALARM, "EIGENER WECKER: voriger Stand von ${vorher.id} gespeichert, aber nicht bestaetigt gestellt (${pruefung.grund})")
+                Wiederherstellung.NICHT_GESTELLT
+            }
+        }
     }
+
+    private enum class Wiederherstellung { GESTELLT, GESPEICHERT, NICHT_GESTELLT, NICHT_GESCHRIEBEN }
 
     /**
      * Abgleich, dann am Bestand nachsehen, ob [soll] so steht, wie er soll. Ein Vorkommen-Fenster

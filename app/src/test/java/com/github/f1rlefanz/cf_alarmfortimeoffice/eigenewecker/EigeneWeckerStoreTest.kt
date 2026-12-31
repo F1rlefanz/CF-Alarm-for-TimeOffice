@@ -195,6 +195,59 @@ class EigeneWeckerStoreTest {
     }
 
     // ------------------------------------------------------------------
+    // Aenderungs-Signal (#317)
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `das Aenderungs-Signal zaehlt nur erfolgreiches Schreiben - nicht Lesen, Fehler oder vor der Entsperrung`() = runTest {
+        // Erfolgreich: jeder der drei Schreibwege zaehlt genau einmal; Bauen und Lesen zaehlen nicht.
+        val daten = SpeicherStore()
+        val s = store(daten)
+        assertEquals(0, s.aenderungen.value)
+        assertEquals("Das Signal fasst den DataStore nicht an", 0, daten.zugriffe)
+        s.lesen().getOrThrow()
+        assertEquals(0, s.aenderungen.value)
+
+        s.hinzufuegen(einmalig).getOrThrow()
+        assertEquals(1, s.aenderungen.value)
+        s.aendern(einmalig.copy(weckzeit = LocalTime.of(4, 50))).getOrThrow()
+        assertEquals(2, s.aenderungen.value)
+        s.entfernen(idA).getOrThrow()
+        assertEquals(3, s.aenderungen.value)
+
+        // Abgewiesen (doppelte / unbekannte Kennung): nichts geschrieben, nichts gezaehlt.
+        s.hinzufuegen(wiederkehrend).getOrThrow()
+        assertTrue(s.hinzufuegen(wiederkehrend).isFailure)
+        assertTrue(s.aendern(einmalig).isFailure)
+        assertEquals(4, s.aenderungen.value)
+
+        // Unlesbarer Bestand: alle drei Schreibwege scheitern, das Signal bleibt stehen.
+        val unlesbar = store(mitRoh("""[{"id":"$idA","weckzeit":"25:99","datum":"2027-01-08"}]"""))
+        assertTrue(unlesbar.hinzufuegen(wiederkehrend).isFailure)
+        assertTrue(unlesbar.aendern(einmalig).isFailure)
+        assertTrue(unlesbar.entfernen(idA).isFailure)
+        assertEquals(0, unlesbar.aenderungen.value)
+
+        // Das Schreiben selbst scheitert (IO): kein Signal.
+        val schreibFehler = store(object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = MutableStateFlow(emptyPreferences())
+            override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+                throw java.io.IOException("Speicher voll")
+        })
+        assertTrue(schreibFehler.hinzufuegen(einmalig).isFailure)
+        assertEquals(0, schreibFehler.aenderungen.value)
+
+        // Vor der Entsperrung: abgewiesen, ohne den DataStore anzufassen - und ohne Signal.
+        val gesperrtDaten = mitRoh(EigeneWeckerFormat.schreibe(listOf(einmalig)))
+        val gesperrt = store(gesperrtDaten, entsperrt = false)
+        assertTrue(gesperrt.hinzufuegen(wiederkehrend).isFailure)
+        assertTrue(gesperrt.aendern(einmalig).isFailure)
+        assertTrue(gesperrt.entfernen(idA).isFailure)
+        assertEquals(0, gesperrt.aenderungen.value)
+        assertEquals(0, gesperrtDaten.zugriffe)
+    }
+
+    // ------------------------------------------------------------------
     // Schicht-Konfiguration sieht den Schluessel nicht
     // ------------------------------------------------------------------
 

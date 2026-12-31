@@ -21,13 +21,13 @@ import androidx.compose.ui.unit.dp
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.warning
-import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.business.DateTimeFormats
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.theme.SpacingConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmSkipUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.Schlummern
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SkipLage
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.istVonDirGestellt
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.naechsterKlingelnderZeitpunkt as waehleNaechstenKlingelnden
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.alsSkipLage
 import java.time.Instant
@@ -244,7 +244,7 @@ internal fun weckerTagText(datum: LocalDate, heute: LocalDate): String {
  *
  * Der Name ohne "(Manuell)" ([reinerSchichtname]) - dass der Wecker von Hand gestellt ist, sagt
  * der eigene Teil "von dir gestellt" (dieselbe Kennzeichnung wie in der Wecker-Liste,
- * [AlarmSkipUseCase.isManualAlarm]). Die Dienstzeit nur, wenn sie bekannt ist (0 = unbekannt, bei
+ * [istVonDirGestellt]: manuell ODER eigen). Die Dienstzeit nur, wenn sie bekannt ist (0 = unbekannt, bei
  * manuellen Weckern der Normalfall) - eine erfundene Zeit waere schlechter als keine.
  */
 internal fun schichtZeile(alarm: AlarmInfo, zone: ZoneId): String? {
@@ -256,7 +256,7 @@ internal fun schichtZeile(alarm: AlarmInfo, zone: ZoneId): String? {
     val teile = listOfNotNull(
         reinerSchichtname(alarm.shiftName).trim().takeIf { it.isNotEmpty() },
         dienstzeit,
-        "von${NBSP}dir${NBSP}gestellt".takeIf { AlarmSkipUseCase.isManualAlarm(alarm) }
+        "von${NBSP}dir${NBSP}gestellt".takeIf { istVonDirGestellt(alarm) }
     )
     return teile.takeIf { it.isNotEmpty() }?.joinToString(TRENNER)
 }

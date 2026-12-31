@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessAlarm
 import androidx.compose.material.icons.filled.AlarmAdd
@@ -33,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,13 +45,19 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.state.AppErrorState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.SCHICHTTYPEN_ORT
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.EigeneWeckerTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.InhaltUndBedienung
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.OhneSchichtEntwurf
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.OhneSchichtFormular
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.business.DateTimeFormats
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.ManualAlarmUiState
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -56,6 +66,12 @@ import java.time.format.DateTimeFormatter
  * „Weckzeit: HH:mm“ samt einem Satz, was der Wecker vom Typ übernimmt, und „Alarm erstellen“.
  * Das Blatt öffnet `MainContentScreen` als `ModalBottomSheet`; solange ein manueller Wecker
  * besteht, zeigt es stattdessen ihn mit „Löschen“.
+ *
+ * #295 (BILDSCHIRME B4e): der letzte Punkt des Menüs ist „Ohne Schicht – eigene Einstellungen“ - dann
+ * zeigt das Blatt statt des Schicht-Zweigs das Formular für einen EIGENEN Wecker ([OhneSchichtFormular]).
+ * Dessen Meldungen kommen aus [eigeneWecker], nicht aus [manualAlarmState]. **Solange ein manueller Wecker
+ * mit Schicht besteht, bleibt es beim Aktiv-Zweig** (Festlegung des Betreuers: „wie in #287“) - dort gibt
+ * es kein Menü, also auch kein „Ohne Schicht“ (Issue „spaeter“, Hergang im Abschlusskommentar von #295).
  */
 @Composable
 fun ManualAlarmCard(
@@ -65,9 +81,17 @@ fun ManualAlarmCard(
     onCreate: () -> Unit,
     onDelete: () -> Unit,
     onClearError: () -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    eigeneWecker: EigeneWeckerUiState,
+    onEigenerWeckerAnlegen: (EigenerWecker) -> Unit,
+    onEigeneMeldungGesehen: () -> Unit
 ) {
     var showDatePicker by remember { mutableStateOf(false) }
+    // „Ohne Schicht“ ist keine Schicht-Wahl, sondern eine eigene Art Wecker; beide Werte ueberleben Drehen und Dunkelmodus.
+    var ohneSchicht by rememberSaveable { mutableStateOf(false) }
+    var entwurf by rememberSaveable(stateSaver = OhneSchichtEntwurf.Saver) {
+        mutableStateOf(OhneSchichtEntwurf.neu(LocalDateTime.now()))
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -77,8 +101,12 @@ fun ManualAlarmCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
+            // Scrollbar und mit der Tastatur: das Formular „Ohne Schicht“ ist bei 320 dp und grosser Schrift hoeher
+            // als der Bildschirm, und der Knopf darunter muss erreichbar bleiben.
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -158,112 +186,137 @@ fun ManualAlarmCard(
                 }
             } else {
                 HorizontalDivider()
-                
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Datum:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    
-                    OutlinedButton(
-                        onClick = { showDatePicker = true }
+
+                if (!ohneSchicht) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.DateRange,
-                            modifier = Modifier.size(16.dp),
-                            // dekorativ: der Knopftext daneben nennt bereits das gewaehlte Datum
-                            contentDescription = null
+                        Text(
+                            text = "Datum:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(formatDate(manualAlarmState.selectedDate))
+
+                        OutlinedButton(
+                            onClick = { showDatePicker = true }
+                        ) {
+                            Icon(
+                                Icons.Default.DateRange,
+                                modifier = Modifier.size(16.dp),
+                                // dekorativ: der Knopftext daneben nennt bereits das gewaehlte Datum
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(formatDate(manualAlarmState.selectedDate))
+                        }
                     }
                 }
-                
+
                 SchichtMenue(
                     angebotene = manualAlarmState.availableShifts,
                     gewaehlt = manualAlarmState.selectedShift,
-                    onSelectShift = onSelectShift
+                    ohneSchicht = ohneSchicht,
+                    onSelectShift = { typ ->
+                        ohneSchicht = false
+                        onSelectShift(typ)
+                    },
+                    onOhneSchicht = { ohneSchicht = true }
                 )
 
-                manualAlarmState.selectedShift?.let { typ ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                if (ohneSchicht) {
+                    OhneSchichtFormular(
+                        entwurf = entwurf,
+                        aendere = { umformung -> entwurf = umformung(entwurf) },
+                        vorgangLaeuft = eigeneWecker.vorgangLaeuft,
+                        onErstellen = { onEigenerWeckerAnlegen(entwurf.alsWecker()) },
+                        meldung = {
+                            // Die Meldungen des EIGENEN Vorgangs (Pause, Automatik aus, Lesefehler, gescheitertes Stellen).
+                            eigeneWecker.fehler?.let { fehler ->
+                                ManualAlarmFehlerHinweis(
+                                    error = AppErrorState.validationError(fehler),
+                                    onClearError = onEigeneMeldungGesehen
+                                )
+                            }
+                        }
+                    )
+                } else {
+                    manualAlarmState.selectedShift?.let { typ ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
+                            )
                         ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.AccessAlarm,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    // dekorativ: "Weckzeit: …" steht direkt daneben
+                                    contentDescription = null
+                                )
+                                Text(
+                                    text = ManuellerWeckerTexte.weckzeit(typ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                        Text(
+                            text = ManuellerWeckerTexte.uebernahme(typ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (manualAlarmState.availableShifts.isEmpty()) {
+                        KeinTypHinweis(onNavigateToSettings = onNavigateToSettings)
+                    }
+
+                    manualAlarmState.error?.let { error ->
+                        ManualAlarmFehlerHinweis(error = error, onClearError = onClearError)
+                    }
+
+                    Button(
+                        onClick = onCreate,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = manualAlarmState.selectedShift != null &&
+                                 manualAlarmState.calculatedAlarmTime != null &&
+                                 !manualAlarmState.isCreating
+                    ) {
+                        if (manualAlarmState.isCreating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Erstelle...")
+                        } else {
                             Icon(
-                                Icons.Default.AccessAlarm,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                // dekorativ: "Weckzeit: …" steht direkt daneben
+                                Icons.Default.AlarmAdd,
+                                modifier = Modifier.size(16.dp),
+                                // dekorativ: "Alarm erstellen" steht als Knopftext daneben
                                 contentDescription = null
                             )
-                            Text(
-                                text = ManuellerWeckerTexte.weckzeit(typ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Alarm erstellen")
                         }
-                    }
-                    Text(
-                        text = ManuellerWeckerTexte.uebernahme(typ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (manualAlarmState.availableShifts.isEmpty()) {
-                    KeinTypHinweis(onNavigateToSettings = onNavigateToSettings)
-                }
-
-                manualAlarmState.error?.let { error ->
-                    ManualAlarmFehlerHinweis(error = error, onClearError = onClearError)
-                }
-
-                Button(
-                    onClick = onCreate,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = manualAlarmState.selectedShift != null && 
-                             manualAlarmState.calculatedAlarmTime != null &&
-                             !manualAlarmState.isCreating
-                ) {
-                    if (manualAlarmState.isCreating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Erstelle...")
-                    } else {
-                        Icon(
-                            Icons.Default.AlarmAdd,
-                            modifier = Modifier.size(16.dp),
-                            // dekorativ: "Alarm erstellen" steht als Knopftext daneben
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Alarm erstellen")
                     }
                 }
             }
         }
     }
-    
+
     if (showDatePicker) {
         DatePickerDialog(
             selectedDate = manualAlarmState.selectedDate,
@@ -286,33 +339,37 @@ fun ManualAlarmCard(
 private fun SchichtMenue(
     angebotene: List<ShiftDefinition>,
     gewaehlt: ShiftDefinition?,
-    onSelectShift: (ShiftDefinition) -> Unit
+    ohneSchicht: Boolean,
+    onSelectShift: (ShiftDefinition) -> Unit,
+    onOhneSchicht: () -> Unit
 ) {
     var offen by remember { mutableStateOf(false) }
 
-    InhaltUndBedienung(
-        inhalt = { modifier ->
-            Text(
-                text = "Schicht:",
-                modifier = modifier,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    ) {
-        Box {
+    val beschriftung: @Composable (Modifier) -> Unit = { modifier ->
+        Text(
+            text = "Schicht:",
+            modifier = modifier,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+    }
+    // [breit]: der Knopf fuellt die Zeile - bei „Ohne Schicht“ (langer Name), sonst quetschte `weight(1f)` die
+    // Beschriftung auf Buchstabenbreite („S-c-h-i-c-h-t:“ bei 320 dp, Emulator 31.12.2026).
+    val knopfUndMenue: @Composable (Boolean) -> Unit = { breit ->
+        val breite = if (breit) Modifier.fillMaxWidth() else Modifier
+        Box(modifier = breite) {
+            // Immer bedienbar: „Ohne Schicht“ gibt es auch dann, wenn kein Typ einen Wecker hat.
             OutlinedButton(
                 onClick = { offen = true },
-                enabled = angebotene.isNotEmpty(),
-                modifier = Modifier.semantics { role = Role.DropdownList }
+                modifier = breite.semantics { role = Role.DropdownList }
             ) {
-                Text(ManuellerWeckerTexte.menueKnopf(gewaehlt))
+                Text(EigeneWeckerTexte.menueKnopf(ohneSchicht, gewaehlt))
             }
             DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
                 angebotene.forEach { typ ->
                     DropdownMenuItem(
                         text = { Text(typ.name) },
-                        trailingIcon = if (typ.id == gewaehlt?.id) {
+                        trailingIcon = if (!ohneSchicht && typ.id == gewaehlt?.id) {
                             { Icon(Icons.Default.Check, contentDescription = "Ausgewählt") }
                         } else {
                             null
@@ -323,8 +380,30 @@ private fun SchichtMenue(
                         }
                     )
                 }
+                // Der LETZTE Punkt (Festlegung des Betreuers zu #295).
+                DropdownMenuItem(
+                    text = { Text(EigeneWeckerTexte.MENUE_OHNE_SCHICHT) },
+                    trailingIcon = if (ohneSchicht) {
+                        { Icon(Icons.Default.Check, contentDescription = "Ausgewählt") }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        onOhneSchicht()
+                        offen = false
+                    }
+                )
             }
         }
+    }
+
+    if (ohneSchicht) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            beschriftung(Modifier)
+            knopfUndMenue(true)
+        }
+    } else {
+        InhaltUndBedienung(inhalt = { modifier -> beschriftung(modifier) }) { knopfUndMenue(false) }
     }
 }
 

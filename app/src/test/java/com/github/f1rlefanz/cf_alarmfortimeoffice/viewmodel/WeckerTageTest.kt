@@ -9,6 +9,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.LichtQuelle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Quelle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.TagesbandEingabe
+import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,15 +41,22 @@ class WeckerTageTest {
         name: String = "Frühdienst",
         still: Boolean = false,
         manuell: Boolean = false,
+        // #295: ein Vorkommen eines EIGENEN Weckers (`eigen_<id>_<yyyyMMdd>`, ohne Termin, Name mit
+        // dem Anhaengsel „(Manuell)“ wie `EigeneWeckerAbgleich` es stellt).
+        eigen: Boolean = false,
         beginn: Long = 0,
         ende: Long = 0
     ) = AlarmInfo(
         id = id,
-        shiftId = if (manuell) "manual_$id" else "shift_$id",
-        shiftName = if (manuell) name + MANUELLER_ALARM_SUFFIX else name,
+        shiftId = when {
+            manuell -> "manual_$id"
+            eigen -> "eigen_${id}_20261015"
+            else -> "shift_$id"
+        },
+        shiftName = if (manuell || eigen) name + MANUELLER_ALARM_SUFFIX else name,
         triggerTime = ms(zeit),
         formattedTime = zeit.substringAfter('T'),
-        eventId = if (manuell) "" else "event_$id",
+        eventId = if (manuell || eigen) "" else "event_$id",
         shiftStartTime = beginn,
         shiftEndTime = ende,
         isSilent = still
@@ -400,6 +408,31 @@ class WeckerTageTest {
         assertTrue(dienst.entfaelltDurchFreigabe)
         // Freigegeben: die Spannen sind aus Dimmer/DND/Rufdienst-Abfrage genommen - keine Kaertchen.
         assertTrue(liste.single().kaertchen.isEmpty())
+    }
+
+    @Test
+    fun `ein eigener Wecker traegt von dir gestellt und entfaellt am freien Tag nicht`() {
+        // #295 (Hinweis aus der Pruefung von #291): Gate und Backstop der Freigabe nehmen ein
+        // `eigen_`-Vorkommen aus (kein Termin). Die Liste zeigte es als „Entfällt“, obwohl es klingelt,
+        // weil `manuell` nur das Praefix `manual_` kannte.
+        val liste = tage(
+            listOf(alarm(1, "2026-10-15T04:30", eigen = true), alarm(2, "2026-10-15T05:00")),
+            freieTage = listOf(LocalDate.of(2026, 10, 15))
+        )
+        val (eigen, dienst) = liste.single().wecker()
+        assertTrue("von dir gestellt", eigen.manuell)
+        assertFalse("klingelt weiter - kein „Entfällt“", eigen.entfaelltDurchFreigabe)
+        assertTrue(dienst.entfaelltDurchFreigabe)
+    }
+
+    @Test
+    fun `das Anzeige-Praedikat kennt manual_ und eigen_, der Skip-Schnappschuss bleibt bei manual_`() {
+        fun info(shiftId: String) = alarm(1, "2026-10-15T04:30").copy(shiftId = shiftId)
+        assertTrue(istVonDirGestellt(info("manual_x_20261015")))
+        assertTrue(istVonDirGestellt(info("eigen_x_20261015")))
+        assertFalse(istVonDirGestellt(info("shift_x")))
+        // Festlegung des Betreuers (#295): `AlarmSkipUseCase.isManualAlarm` bleibt bei `manual_`.
+        assertFalse(AlarmSkipUseCase.isManualAlarm(info("eigen_x_20261015")))
     }
 
     // --- Kaertchen ----------------------------------------------------------------------------

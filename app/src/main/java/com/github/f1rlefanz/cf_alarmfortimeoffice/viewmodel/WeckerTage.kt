@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel
 
 import android.content.Context
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
@@ -84,6 +85,18 @@ data class TagesSchicht(
     val ende: Long
 )
 
+/**
+ * Das ANZEIGE-Prädikat „von dir gestellt“ (Umbau Etappe 6, #295): ein manueller Wecker (`manual_`)
+ * UND jedes Vorkommen eines eigenen Weckers (`eigen_`, [SHIFT_ID_PRAEFIX]). Beide haben keinen Termin
+ * im Kalender; Gate und Backstop der Freigabe nehmen sie deshalb aus. Gilt damit auch für
+ * `entfaelltDurchFreigabe` - ein `eigen_`-Vorkommen am freigegebenen Tag klingelt weiter.
+ *
+ * **Nur Anzeige.** `AlarmSkipUseCase.isManualAlarm` und der Skip-Schnappschuss bleiben bei `manual_`
+ * (Festlegung des Betreuers): ein eigener Wecker braucht keinen Schnappschuss, er steht im Store.
+ */
+internal fun istVonDirGestellt(alarm: AlarmInfo): Boolean =
+    AlarmSkipUseCase.isManualAlarm(alarm) || alarm.shiftId.startsWith(SHIFT_ID_PRAEFIX)
+
 sealed interface WeckerEintrag {
     val triggerTime: Long
 
@@ -93,7 +106,7 @@ sealed interface WeckerEintrag {
         val uhrzeit: LocalTime,
         /** Stille Schicht: der Eintrag ist nur Zeitanker, er klingelt nicht („kein Ton“). */
         val still: Boolean,
-        /** Von Hand gestellt (`AlarmSkipUseCase.isManualAlarm`) - „von dir gestellt“. */
+        /** Von dir gestellt ([istVonDirGestellt]: manueller ODER eigener Wecker) - „von dir gestellt“. */
         val manuell: Boolean,
         /** DER naechste klingelnde Wecker, dieselbe Auswahl wie das Ziel von `skipNextAlarm`. */
         val naechster: Boolean,
@@ -287,7 +300,7 @@ internal fun baueWeckerTage(
     val eintraegeJeTag = HashMap<LocalDate, MutableList<WeckerEintrag>>()
     for (alarm in anstehend) {
         val tag = tagVon(alarm.triggerTime, zone)
-        val manuell = AlarmSkipUseCase.isManualAlarm(alarm)
+        val manuell = istVonDirGestellt(alarm)
         val istNaechster = naechster != null && alarm.id == naechster.id &&
             alarm.triggerTime == naechster.triggerTime
         eintraegeJeTag.getOrPut(tag) { mutableListOf() } += WeckerEintrag.Wecker(

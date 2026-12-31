@@ -291,4 +291,38 @@ class TagesbandEigeneWeckerTest {
 
         assertEquals(emptyList<Pair<Int, Int>>(), baender(w.vm.tagesbandQuellen.value!!).getValue(dienstag).dimmen())
     }
+
+    @Test
+    fun `nur Dimmen und Nicht stoeren geaendert, Bestand gleich - die Baender rechnen sofort mit dem neuen Stand`() = runTest(dispatcher) {
+        // #317: die Seite „Eigener Wecker“ speichert bei gleicher Weckzeit nur Dimmen und „Nicht stören“.
+        // Der Alarm-Bestand aendert sich dabei nicht; frueher las erst der naechste Bestandswechsel neu.
+        val w = welt(eigene = listOf(training()))
+        val vorher = baender(lese(w)).getValue(montag)
+        // Vorbedingung: das alte Fenster (Nacht davor ab 22:00, „Solange gedimmt wird“) steht im Band.
+        assertEquals(listOf(22 * 60 to 24 * 60), vorher.dimmen())
+        assertEquals(listOf(22 * 60 to 24 * 60), vorher.balken.filter { it.spur == Spur.NICHT_STOEREN }.map { it.vonMin to it.bisMin })
+
+        // Wie `EigeneWeckerViewModel.aendern`: gleiche Weckzeit, Dimmen ab 23:00 mit 60 %, „Nicht stören“ aus.
+        // Bewusst KEIN `w.bestand.tryEmit` - genau das unterscheidet diesen Fall vom Fall darueber.
+        val geaendert = training().copy(
+            dimmen = TypDimmen().mitFenster(listOf(fenster(DimWann.NACHT_DAVOR, 23 * 60, 8 * 60, 60, beimWecker = true))),
+            nichtStoeren = TypNichtStoeren()
+        )
+        w.store.aendern(geaendert).getOrThrow()
+        advanceUntilIdle()
+
+        val nachher = w.vm.tagesbandQuellen.value!!
+        assertEquals(Quelle.Bekannt(listOf(geaendert)), nachher.eigeneWecker)
+        val montagsBand = baender(nachher).getValue(montag)
+        assertEquals(listOf(23 * 60 to 24 * 60), montagsBand.dimmen())
+        assertTrue(
+            "Der Beginn nennt die neue Staerke",
+            montagsBand.ereignisse.any { it.text == "Dimmen beginnt – 60 % (Training)" }
+        )
+        assertEquals(
+            "„Nicht stören“ ist aus - kein Balken mehr",
+            emptyList<Pair<Int, Int>>(),
+            montagsBand.balken.filter { it.spur == Spur.NICHT_STOEREN }.map { it.vonMin to it.bisMin }
+        )
+    }
 }

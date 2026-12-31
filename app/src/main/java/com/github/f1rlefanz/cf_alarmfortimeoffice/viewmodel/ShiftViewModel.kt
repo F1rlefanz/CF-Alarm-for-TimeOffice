@@ -1336,17 +1336,21 @@ class ShiftViewModel @Inject constructor(
      * (vor der Entsperrung, unlesbarer Eintrag) ist [Quelle.Unbekannt], nie die leere Liste, denn „keine
      * eigenen Wecker“ hiesse „sie dimmen nicht“.
      *
-     * AUSLOESER ist der Alarm-Bestand (`activeAlarms`), nicht der Store: er hat keinen Flow. Jeder Vorgang
-     * von `EigeneWeckerUseCase` (anlegen, aendern, aktivSetzen, loeschen) schreibt den Store VOR dem
-     * Abgleich, der den Bestand aendert - das Neu-Lesen sieht also den neuen Stand. Beim Loeschen steht der
-     * Eintrag noch einmal ausgeschaltet im Store, und ein inaktiver eigener Wecker dimmt nicht.
-     * GRENZE: eine Aenderung, die den Bestand nicht beruehrt (nur Licht, oder Dimmen bei gleicher Weckzeit),
-     * erscheint erst mit dem naechsten Bestandswechsel oder nach dem naechsten Abo; die Oberflaeche hat
-     * dafuer heute keinen Weg (`EigeneWeckerViewModel.aendern` hat keinen Aufrufer).
+     * AUSLOESER sind ZWEI (#317): das Aenderungs-Signal des Stores (`EigeneWeckerStore.aenderungen`, zaehlt
+     * nach jedem erfolgreichen Schreiben ueber den Store) und der Alarm-Bestand (`activeAlarms`). Das Signal
+     * traegt die Aenderung OHNE Bestandswechsel - nur Dimmen, „Nicht stoeren“ oder Licht bei gleicher Weckzeit
+     * auf der Seite „Eigener Wecker“; ohne es sahen die Baender bis zum naechsten Bestandswechsel den alten
+     * Stand. Gelesen wird bei beiden Anlaessen ueber `lesen()`, nie ueber einen Flow auf `dataStore.data`
+     * (Zusage 2 des Stores: vor der ersten Entsperrung nicht anfassen). Jeder Vorgang von `EigeneWeckerUseCase`
+     * schreibt den Store VOR dem Abgleich; ein Vorgang mit Bestandswechsel kann deshalb zweimal lesen -
+     * harmlos. Beim Loeschen steht der Eintrag noch einmal ausgeschaltet im Store, und ein inaktiver eigener
+     * Wecker dimmt nicht.
+     * GRENZE: wer den Schluessel am Store vorbei schreibt (etwa der Konfigurations-Import), loest das Signal
+     * nicht aus; das erscheint erst mit dem naechsten Bestandswechsel oder nach dem naechsten Abo.
      */
     private fun eigeneWeckerQuelle(): Flow<Quelle<List<EigenerWecker>>> {
         val store = eigeneWeckerStore ?: return flow { emit(Quelle.Bekannt(emptyList())) }
-        return alarmUseCase.activeAlarms.map {
+        return combine(alarmUseCase.activeAlarms, store.aenderungen) { _, _ ->
             store.lesen().alsQuelle("Eigene Wecker") { wecker -> wecker }
         }
     }

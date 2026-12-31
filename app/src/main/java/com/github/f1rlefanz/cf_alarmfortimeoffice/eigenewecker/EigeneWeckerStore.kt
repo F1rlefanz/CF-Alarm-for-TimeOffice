@@ -74,8 +74,8 @@ class EigeneWeckerStore internal constructor(
      * selbst bedeutet nichts, nur sein Wechsel; den Inhalt liefert weiter nur [lesen] (STRIKT). Er lebt
      * im Speicher dieser `@Singleton`-Instanz und fasst den DataStore nicht an.
      *
-     * GRENZE: wer den Schluessel am Store vorbei schreibt (Konfigurations-Import, Android-Backup), loest
-     * das Signal nicht aus.
+     * GRENZE: wer den Schluessel am Store vorbei schreibt (etwa der Konfigurations-Import), loest das
+     * Signal nicht aus.
      */
     val aenderungen: StateFlow<Int> = _aenderungen.asStateFlow()
 

@@ -2,6 +2,8 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.usecase
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.FeedNeueinlesenStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KalenderVorausschauPrefs
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KrankmeldungNotifier
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.ShiftChangeNotifier
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.SyncHorizonStore
@@ -143,7 +145,10 @@ class AlarmUseCase @Inject constructor(
     // nichts konstruiert (Direct Boot: kein WorkManager-/CE-Zugriff beim Bauen).
     private val zeitkettenArmierer: dagger.Lazy<ZeitkettenArmierer>,
     // #142: meldet neu erkannte Krank-Tage. Der Konstruktor nimmt nur den Context - Direct-Boot-sicher.
-    private val krankmeldungNotifier: KrankmeldungNotifier
+    private val krankmeldungNotifier: KrankmeldungNotifier,
+    // #291: stellt und raeumt die eigenen Wecker, gerufen in syncAlarms() nach den Gates. Default
+    // nur fuer die Tests, die diesen UseCase bauen; Hilt bindet den echten Abgleich (UseCaseModule).
+    private val eigeneWeckerAbgleich: EigeneWeckerAbgleicher = EigeneWeckerAbgleicher.KEINER
 ) : IAlarmUseCase {
 
     companion object {
@@ -509,6 +514,13 @@ class AlarmUseCase @Inject constructor(
                     clearInternalAlarms(alsoCancelPendingSnoozes = true)
                     return@safeExecute emptyList()
                 }
+
+                // #291: die eigenen Wecker - NACH den beiden Gates, VOR jedem Kalender-Abbruch
+                // (leere Liste, gesperrter Bestand, keine Schicht): sie haengen an keinem Termin.
+                // Laeuft unter alarmSyncMutex; der Abgleich nimmt ihn nie selbst (siehe
+                // AlarmOperationen) und wirft nie. Der Delta-Sync danach schont seine Vorkommen
+                // (eventId leer).
+                eigeneWeckerAbgleich.abgleichen("Sync")
                 
                 if (events.isEmpty()) {
                     Logger.business(LogTags.ALARM, "✅ SYNC: No calendar events found - clearing calendar alarms")
@@ -559,7 +571,10 @@ class AlarmUseCase @Inject constructor(
                 // Feature B: die allererste Befuellung (z.B. nach Neuinstallation/komplettem
                 // Zuruecksetzen) soll nicht fuer jeden neuen Alarm eine "Neue Schicht erkannt"-Flut
                 // ausloesen - siehe notifyCreated-Aufruf unten.
-                val isFirstSync = existingAlarms.isEmpty()
+                // #291: die eigenen Vorkommen zaehlen NICHT mit - der Abgleich oben stellt sie vor
+                // diesem Read, und ein Bestand aus nur ihnen ist fuer den Kalender ein erster Lauf
+                // (auch fuer ersterKrankLauf). Manuelle Wecker zaehlen weiter wie bisher.
+                val isFirstSync = existingAlarms.none { !it.shiftId.startsWith(SHIFT_ID_PRAEFIX) }
 
                 // Bis wohin reichte das Abruf-Fenster beim LETZTEN vollstaendigen Sync? Alles, was
                 // dahinter beginnt, ist erst jetzt ueberhaupt sichtbar geworden - der wandernde

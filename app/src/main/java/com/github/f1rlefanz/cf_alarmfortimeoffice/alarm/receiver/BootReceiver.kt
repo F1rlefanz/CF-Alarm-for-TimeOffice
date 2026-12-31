@@ -168,6 +168,11 @@ class BootReceiver : BroadcastReceiver() {
     @Inject lateinit var zeitkettenArmierer: com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.ZeitkettenArmierer
     @Inject lateinit var masterPausePrefs: com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 
+    /** #291: Setter-Injektion mit Default statt `lateinit` (Tests bauen den Receiver ohne ihn). */
+    @set:Inject
+    var eigeneWeckerAbgleich: com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher =
+        com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher.KEINER
+
     companion object {
         private const val BOOT_RECOVERY_DELAY_MS = 5000L  // 5 seconds delay for system stability
         private const val MAX_RECOVERY_ATTEMPTS = 3
@@ -480,6 +485,22 @@ class BootReceiver : BroadcastReceiver() {
                         LogTags.MAINTENANCE_L4,
                         "🔄 LEVEL 4: Alarm recovery completed - $alarmRecoveryResult"
                     )
+
+                    // 4b. Eigene Wecker (#291): ein Neustart loescht jeden AlarmManager-Eintrag, und
+                    //     ein Vorkommen, das waehrend der Pause oder nach dem letzten Abgleich in die
+                    //     Vorausschau rueckte, steht noch nicht im Bestand. Nur hier, im Lauf NACH der
+                    //     Entsperrung (BOOT_COMPLETED) - nie auf den gesperrten Pfaden; der Store
+                    //     verweigert sich vor der Entsperrung ohnehin. Eigener Fang: darf die
+                    //     Recovery nie stoeren.
+                    if (!paused) {
+                        try {
+                            eigeneWeckerAbgleich.abgleichen("Boot")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Logger.w(LogTags.MAINTENANCE_L4, "⚠️ LEVEL 4: Abgleich der eigenen Wecker fehlgeschlagen", e)
+                        }
+                    }
 
                     // 5. Calendar Integration Restoration
                     val calendarRestorationResult = performCalendarIntegrationRestoration()

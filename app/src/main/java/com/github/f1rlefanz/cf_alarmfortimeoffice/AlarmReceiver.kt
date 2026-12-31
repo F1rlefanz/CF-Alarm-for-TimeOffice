@@ -20,6 +20,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmSoundService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftMatch
@@ -160,6 +161,12 @@ class AlarmReceiver : BroadcastReceiver() {
          * Fail-safe wie der Skip-Check daneben: nichts gefunden, Lesefehler, Direct Boot vor
          * Entsperrung ([definitionen] = null) - der Alarm gilt NICHT als still. Im Zweifel
          * wecken statt versehentlich stumm bleiben.
+         *
+         * WECKER OHNE SCHICHT (#291): manuelle Wecker und die Vorkommen eigener Wecker (`eigen_...`)
+         * tragen [MANUELLER_ALARM_SUFFIX] und schlagen NIE nach - auch nicht, wenn ein Typ
+         * zufaellig genau so heisst. Ein eigener Wecker hat keinen Typ; still ist er allein ueber
+         * `AlarmInfo.isSilent`. Fehlt die AlarmInfo (kalter Prozess), klingelt er also - hingenommen
+         * (Festlegung #291), die sichere Richtung.
          */
         fun isSilentAlarm(
             alarmInfo: AlarmInfo?,
@@ -168,6 +175,8 @@ class AlarmReceiver : BroadcastReceiver() {
         ): Boolean =
             if (alarmInfo != null) {
                 alarmInfo.isSilent
+            } else if (schichtName?.endsWith(MANUELLER_ALARM_SUFFIX) == true) {
+                false
             } else {
                 val treffer = if (schichtName == null) emptyList() else definitionen.orEmpty().filter { it.name == schichtName }
                 treffer.isNotEmpty() && treffer.all { it.isSilent }

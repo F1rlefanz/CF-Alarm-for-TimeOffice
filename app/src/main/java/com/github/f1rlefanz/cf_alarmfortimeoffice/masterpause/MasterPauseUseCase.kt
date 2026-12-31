@@ -1,5 +1,6 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause
 
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
 import android.content.Context
 import android.content.Intent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.CalendarPreAlarmRefreshScheduler
@@ -45,7 +46,10 @@ class MasterPauseUseCase @Inject constructor(
     private val calendarPreAlarmRefreshScheduler: CalendarPreAlarmRefreshScheduler,
     private val directBootAlarmStore: DirectBootAlarmStore,
     private val rufbereitschaftAbfrage: RufbereitschaftAbfrage,
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    // #291: Ende der Pause ist ein Anlass des Abgleichs der eigenen Wecker. Default nur fuer die
+    // Tests, die diesen UseCase bauen; Hilt bindet den echten Abgleich.
+    private val eigeneWeckerAbgleich: EigeneWeckerAbgleicher = EigeneWeckerAbgleicher.KEINER
 ) {
     val paused: Flow<Boolean> = prefs.paused
 
@@ -124,6 +128,9 @@ class MasterPauseUseCase @Inject constructor(
         directBootAlarmStore.savePaused(false)
         // Jeder Schritt einzeln gekapselt (siehe [schritt]): UI und Flag sagen bereits
         // "fortgesetzt", ein spaeterer Schritt (z.B. Hue-Init) darf nicht unbemerkt ausbleiben.
+        // Die eigenen Wecker zuerst und hier direkt (#291): sie haengen an keinem Kalender, und
+        // pause() hat sie mit allen anderen geloescht.
+        schritt("Eigene Wecker abgleichen") { eigeneWeckerAbgleich.abgleichen("Ende der Master-Pause") }
         schritt("6h-Wartung neu planen") { AlarmMaintenanceService.scheduleNext(context) }
         schritt("6h-Wartung starten") { AlarmMaintenanceService.start(context) }
         schritt("Dimmer-Enable") { dimSchedule.enable() }

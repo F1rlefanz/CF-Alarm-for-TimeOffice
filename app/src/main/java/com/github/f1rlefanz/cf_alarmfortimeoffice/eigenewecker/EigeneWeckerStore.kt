@@ -14,7 +14,11 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.util.Logger
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.NutzerEntsperrung
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,6 +50,9 @@ class EigeneWeckerUnlesbar(grund: String, cause: Throwable? = null) :
  * Der interne Konstruktor nimmt Speicher und Entsperr-Abfrage herein (testbar auf der JVM), Hilt
  * nimmt den mit dem `Context` - dasselbe Muster wie `ShiftConfigRepository`. Der Konstruktor fasst
  * nichts an (Application-Graph, Direct Boot).
+ *
+ * Wer eine Aenderung sehen will, beobachtet [aenderungen] (#317) und liest dann ueber [lesen] -
+ * bewusst KEIN Flow auf `dataStore.data` (Zusage 2).
  */
 @Singleton
 class EigeneWeckerStore internal constructor(
@@ -58,6 +65,19 @@ class EigeneWeckerStore internal constructor(
         @ApplicationContext context: Context,
         @MainDataStore dataStore: DataStore<Preferences>
     ) : this(dataStore, { NutzerEntsperrung.istEntsperrt(context, LogTags.DATASTORE) })
+
+    private val _aenderungen = MutableStateFlow(0)
+
+    /**
+     * Signal „der Store hat sich geaendert“ (#317): zaehlt nach jedem ERFOLGREICHEN Schreiben ueber
+     * diesen Store hoch - nicht bei einem Fehler, nicht vor der Entsperrung, nie beim Lesen. Der Wert
+     * selbst bedeutet nichts, nur sein Wechsel; den Inhalt liefert weiter nur [lesen] (STRIKT). Er lebt
+     * im Speicher dieser `@Singleton`-Instanz und fasst den DataStore nicht an.
+     *
+     * GRENZE: wer den Schluessel am Store vorbei schreibt (Konfigurations-Import, Android-Backup), loest
+     * das Signal nicht aus.
+     */
+    val aenderungen: StateFlow<Int> = _aenderungen.asStateFlow()
 
     /** Die Liste, oder ein Fehler - nie still leer (siehe Klasse). */
     suspend fun lesen(): Result<List<EigenerWecker>> = ausfuehren("lesen") {
@@ -86,6 +106,8 @@ class EigeneWeckerStore internal constructor(
         aenderung: (List<EigenerWecker>) -> List<EigenerWecker>
     ): Result<Unit> = ausfuehren(anlass) {
         dataStore.edit { prefs -> schreibe(prefs, aenderung(bestand(prefs))) }
+        // Erst NACH dem erfolgreichen `edit`: wirft es (unlesbar, `require`, IO), kommt niemand hierher.
+        _aenderungen.update { it + 1 }
         Logger.d(LogTags.DATASTORE, "Eigene Wecker: $anlass gespeichert")
     }
 

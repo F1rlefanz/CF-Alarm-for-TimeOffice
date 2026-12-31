@@ -141,12 +141,13 @@ jobs:
       #
       # WARUM HIER UND NICHT IN DER SCHLEUSE: Ist die Compile-Task UP-TO-DATE, gibt sie ihre
       # Warnungen nicht erneut aus - ein lokales Gatter meldete dann "sauber", ohne etwas geprueft
-      # zu haben. Genau die Sorte Gatter, die luegt. Die CI baut immer frisch, hier stimmt das
-      # Urteil. Und WARUM NICHT allWarningsAsErrors: das bricht den Build auch dann, wenn eine
+      # zu haben. Genau die Sorte Gatter, die luegt. Hier erzwingt `--rerun` den Compile-Lauf:
+      # ohne es kam die Task auch in der CI aus dem Build-Cache (FROM-CACHE, dann UP-TO-DATE), und das
+      # Gatter meldete bis 30.12.2026 "sauber", ohne je eine Warnung gesehen zu haben. Und WARUM NICHT allWarningsAsErrors: das bricht den Build auch dann, wenn eine
       # neue AndroidX-Fassung etwas als deprecated markiert - ausgerechnet beim Release.
       - name: Keine Kotlin-Compiler-Warnungen im eigenen Quelltext
         run: |
-          ./gradlew compileDebugKotlin compileDebugAndroidTestKotlin --stacktrace 2>&1 | tee /tmp/kotlinc.log
+          ./gradlew compileDebugKotlin --rerun compileDebugAndroidTestKotlin --rerun --stacktrace 2>&1 | tee /tmp/kotlinc.log
           grep -E "^w:.*app/src/" /tmp/kotlinc.log > /tmp/w.log || true
           grep -vE "^\s*#|^\s*$" tools/aufraeumen/warnungen_geduldet.txt > /tmp/geduldet.txt || true
           if [ -s /tmp/geduldet.txt ]; then

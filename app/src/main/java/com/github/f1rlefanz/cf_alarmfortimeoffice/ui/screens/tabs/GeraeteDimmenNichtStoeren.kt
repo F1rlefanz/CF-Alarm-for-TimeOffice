@@ -137,7 +137,7 @@ internal fun DimmenGeraeteKarte(viewModel: GeraeteDimmenViewModel = hiltViewMode
         GeraeteZeile(
             titel = "Vorschau",
             text = GeraeteTexte.vorschau(lage),
-            onClick = if (verbunden) ({ viewModel.zeigeVorschau(); Unit }) else null
+            onClick = if (verbunden) ({ viewModel.zeigeVorschau() }) else null
         )
     }
 }

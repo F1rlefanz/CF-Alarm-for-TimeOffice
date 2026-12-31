@@ -3,7 +3,6 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimCorrectionNotifier
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.DimOverlayPrefs
@@ -24,10 +23,8 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimFensterAbbil
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimFensterForm
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimWann
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenAbschnittLogik
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenEntwurf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenKartenTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenTexte
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenEntwurf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenKartenTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.IAlarmUseCase
@@ -47,11 +44,9 @@ import org.junit.Test
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import java.time.DayOfWeek
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.temporal.TemporalAdjusters
 
 /**
  * Umbau #296 (SPEC E6, E7, E12; BILDSCHIRME B4s): die Seite eines eigenen Weckers.

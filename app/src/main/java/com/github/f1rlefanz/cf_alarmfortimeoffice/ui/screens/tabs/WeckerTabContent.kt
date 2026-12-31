@@ -19,6 +19,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -26,12 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.GeklingelteWeckzeiten
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.ProbeZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.WecktonAnstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Tagesband
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.rememberWeckerStand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DIENST_FAELLT_AUS_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DienstFaelltAusDialog
@@ -51,6 +55,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.leerzus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.nichtWeckenHinweis
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagesCodes
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.spannenFuerTagesliste
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagesbandKopf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.weckerZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.zustandsHinweisText
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.warning
@@ -60,11 +65,15 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SchichtWirkung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.ShiftUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.TagFreigabeUiState
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.TagesbandQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.WeckerTag
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.baenderFuerTage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.baueWeckerTage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.sichtbarerFreigabeHinweis
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Beschreibung des Schalters im Normalfall - beschreibt, was ein Umlegen wirklich tut. */
 internal const val AUTO_ALARM_BESCHREIBUNG_NORMAL: String =
@@ -128,6 +137,11 @@ fun WeckerTabContent(
     skipState: AlarmSkipUiState,
     tagFreigabeState: TagFreigabeUiState,
     wirkungen: Map<String, SchichtWirkung>,
+    /**
+     * Die Quellen der Tagesbänder (`ShiftViewModel.tagesbandQuellen`); `null` = noch nicht gelesen. Bewusst OHNE Default:
+     * ein vergessener Aufrufer zeigte still „keine Bänder“.
+     */
+    tagesbandQuellen: TagesbandQuellen?,
     vorausschauTage: Int,
     /** Die Termine, die die App geladen hat - nur gelesen, für die Codes in „Dienst fällt aus“. */
     kalenderEintraege: List<CalendarEvent>,
@@ -199,6 +213,26 @@ fun WeckerTabContent(
         )
     }
     val heute = LocalDate.now(zone)
+    // Die Tagesbaender (#289): EIN Lauf ueber alle Tage der Liste, abseits des Hauptthreads (Resolver und
+    // Lichtrechnung). Solange nichts gerechnet ist - Quellen noch nicht gelesen, Rechnung laeuft - steht KEIN Band
+    // (nie ein leeres, das „es passiert nichts“ behauptete). Bei Pause oder ausgeschalteter Automatik auch keins:
+    // dort wirkt weder Dimmer noch „Nicht stören“ (Backstops), und die Rechnung kennt diese Zustaende nicht.
+    val context = LocalContext.current
+    val geklingelteWeckzeiten = remember(stand, alarmState.activeAlarms) { GeklingelteWeckzeiten.lies(context) }
+    val baender by produceState<Map<LocalDate, Tagesband>?>(
+        initialValue = null,
+        tagesbandQuellen, tage, tagFreigabeState.quellen, geklingelteWeckzeiten, zustand
+    ) {
+        value = if (tagesbandQuellen == null || zustand != null) {
+            null
+        } else {
+            val eingabe = tagesbandQuellen.alsEingabe(zone, tagFreigabeState.quellen.alle, geklingelteWeckzeiten)
+            withContext(Dispatchers.Default) { baenderFuerTage(tage.map { it.datum }, eingabe) }
+        }
+    }
+    // Der Kalender-Code je Tag (#288): ein Tag ohne geladenen Termin hat keinen („nichts geladen“, nicht „frei“).
+    val definitionen = config?.definitions.orEmpty()
+    val codes = remember(kalenderEintraege, definitionen) { tagesCodes(kalenderEintraege, definitionen) }
     // Beide Vorgaenge teilen sich im ViewModel EINE Wiedereintrittssperre (`skipVorgangLaeuft`):
     // waehrend einer laeuft, kehrt jeder Tap wortlos zurueck. Also sind waehrenddessen ALLE
     // Knoepfe gesperrt, nicht nur der des laufenden Vorgangs.
@@ -324,6 +358,9 @@ fun WeckerTabContent(
                         heute = heute,
                         aktionen = aktionen,
                         zustand = zustand,
+                        config = config,
+                        codes = codes,
+                        baender = baender,
                         vorausschauTage = vorausschauTage,
                         onOeffnen = { offenerTag = it.toEpochDay() }
                     )
@@ -350,10 +387,6 @@ fun WeckerTabContent(
     }
 
     if (zeitraumOffen) {
-        // Nur solange der Dialog offen ist gerechnet: ein Code je Tag aus den geladenen Terminen
-        // und den Typen (rein gelesen, nichts gespeichert).
-        val definitionen = config?.definitions.orEmpty()
-        val codes = remember(kalenderEintraege, definitionen) { tagesCodes(kalenderEintraege, definitionen) }
         DienstFaelltAusDialog(
             beginn = zeitraumBeginn?.let(LocalDate::ofEpochDay),
             heute = heute,
@@ -412,6 +445,9 @@ private fun GestellteWecker(
     heute: LocalDate,
     aktionen: TagesAktionen,
     zustand: WeckerZustand?,
+    config: ShiftConfig?,
+    codes: Map<LocalDate, String>,
+    baender: Map<LocalDate, Tagesband>?,
     vorausschauTage: Int,
     onOeffnen: (LocalDate) -> Unit
 ) {
@@ -429,6 +465,8 @@ private fun GestellteWecker(
                 TagKarte(
                     tag = tag,
                     heute = heute,
+                    kopf = tagesbandKopf(tag, codes[tag.datum], config),
+                    band = baender?.get(tag.datum),
                     aktionen = aktionen,
                     onOeffnen = { onOeffnen(tag.datum) }
                 )

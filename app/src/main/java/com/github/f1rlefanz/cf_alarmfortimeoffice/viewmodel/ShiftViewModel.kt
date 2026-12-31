@@ -22,6 +22,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.error.ErrorHandler
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.repository.interfaces.IHueConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.TypLichtQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragEinstellungen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragWahl
@@ -59,6 +60,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -401,6 +403,34 @@ class ShiftViewModel @Inject constructor(
         tageslichtStand()
     ) { typen, bridge, spannen, tageslicht ->
         TagesleisteQuellen(typen, lichtQuelle(typen, bridge), spannen, tageslicht)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * Die Quellen der TAGESBAENDER des Bereichs „Wecker“ (Umbau #289; gerechnet wird in `tagesleiste/Tagesbaender.kt`,
+     * #285): dieselben Quellen wie [tagesleisteQuellen] (Typen, Spannen, Licht, Tageslicht) PLUS der Alarm-Bestand und
+     * die Vorgabe-Farbwaerme. Gelesen wird nur, solange der Bereich sichtbar ist (`WhileSubscribed`, der Tab sammelt
+     * erst beim Anzeigen) - es gibt keinen eigenen Ladeweg fuer Kalenderdaten.
+     *
+     * Die Freigaben und die geklingelten Weckzeiten fehlen hier mit Absicht: die Liste kennt beide bereits
+     * (`TagFreigabeUiState.quellen`, `GeklingelteWeckzeiten`), und dieselbe Menge fuer Liste und Band heisst, dass
+     * beide nie auseinanderlaufen koennen.
+     *
+     * `null` = noch nicht gelesen; ein Lesefehler ist je Quelle [Quelle.Unbekannt] (WARN), nie leer.
+     * MUSS VOR dem `init{}`-Block stehen und NACH [tagesleisteQuellen].
+     */
+    val tagesbandQuellen: StateFlow<TagesbandQuellen?> = combine(
+        tagesleisteQuellen.filterNotNull(),
+        weckerQuelle().fehlerAlsUnbekannt("Wecker-Bestand"),
+        vorgabeWaerme()
+    ) { leiste, wecker, waerme ->
+        TagesbandQuellen(
+            typen = leiste.typen,
+            spannen = leiste.spannen,
+            wecker = wecker,
+            licht = leiste.licht,
+            tageslicht = leiste.tageslicht,
+            vorgabeWaerme = waerme
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
@@ -1257,6 +1287,26 @@ class ShiftViewModel @Inject constructor(
         _uiState.map { it.currentShiftConfig }.distinctUntilChanged().map {
             shiftUseCase.getCurrentShiftConfig().alsQuelle("Typ-Einstellungen") { config -> config }
         }
+
+    /**
+     * Der Alarm-Bestand fuer die Tagesbaender: `activeAlarms` loest nur aus, der WERT kommt strikt aus
+     * `getAllAlarms()` (ein `Result`) - ein Lesefehler wird [Quelle.Unbekannt], nie die leere Liste, sonst
+     * zeigte jeder Tag "kein Wecker".
+     */
+    private fun weckerQuelle(): Flow<Quelle<List<AlarmInfo>>> =
+        alarmUseCase.activeAlarms.map {
+            alarmUseCase.getAllAlarms().alsQuelle("Wecker-Bestand") { alarme -> alarme }
+        }
+
+    /**
+     * Die Vorgabe-Farbwaerme (`dim_warmth`): nur der Gleichstand zweier Dimm-Spannen haengt daran. Bei einem
+     * Lesefehler gilt der Standardwert - der Wecker laeuft ohnehin nicht ueber diesen Wert.
+     */
+    private fun vorgabeWaerme(): Flow<Int> = flow { emitAll(dimOverlayPrefs.get().warmth) }.catch { e ->
+        if (e is CancellationException) throw e
+        Logger.w(LogTags.SHIFT, "Tagesbaender: Vorgabe-Farbwaerme nicht lesbar - Standardwert", e)
+        emit(DimOverlayPrefs.DEFAULT_WARMTH)
+    }
 
     private fun bridgeQuelle(): Flow<Quelle<Boolean>> =
         bridgeEingerichtet().map { bridge -> bridge.alsQuelle("Bridge-Einrichtung") { it } }

@@ -5,10 +5,18 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.LichtQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Quelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Tagesband
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.TagesbandEingabe
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.baender
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.inKalendertage
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.TageslichtStand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import java.time.Instant
@@ -421,3 +429,51 @@ private fun tagVon(millis: Long, zone: ZoneId): LocalDate =
 
 private fun uhrzeitVon(millis: Long, zone: ZoneId): LocalTime =
     Instant.ofEpochMilli(millis).atZone(zone).toLocalTime().withSecond(0).withNano(0)
+
+/**
+ * Die gelesenen Quellen der Tagesbaender (Umbau #289), je Quelle gelesen oder [Quelle.Unbekannt] -
+ * `ShiftViewModel.tagesbandQuellen`. Die Freigaben und die geklingelten Weckzeiten kommen erst beim
+ * Zusammenbau ([alsEingabe]) dazu: die Liste kennt beide ohnehin.
+ */
+data class TagesbandQuellen(
+    val typen: Quelle<ShiftConfig>,
+    val spannen: Quelle<List<ShiftSpan>>,
+    val wecker: Quelle<List<AlarmInfo>>,
+    val licht: Quelle<LichtQuelle>,
+    val tageslicht: TageslichtStand,
+    val vorgabeWaerme: Int
+) {
+    /**
+     * @param freieTage dieselbe Vereinigung wie die der Liste (`TagFreigabeUiState.quellen.alle`) - Band und
+     *   Liste lesen EINE Menge, nicht zwei.
+     * @param geklingelteWeckzeiten `GeklingelteWeckzeiten.lies()`.
+     */
+    fun alsEingabe(zone: ZoneId, freieTage: Set<LocalDate>, geklingelteWeckzeiten: List<Long>) = TagesbandEingabe(
+        typen = typen,
+        spannen = spannen,
+        wecker = wecker,
+        licht = licht,
+        zone = zone,
+        freieTage = freieTage,
+        geklingelteWeckzeiten = geklingelteWeckzeiten,
+        tageslicht = tageslicht,
+        vorgabeWaerme = vorgabeWaerme
+    )
+}
+
+/**
+ * Die Tagesbaender fuer genau die [tage] der Liste: EIN fortlaufender Lauf ueber [erster Tag 00:00, letzter
+ * Tag 24:00) (`baender`), geschnitten in Kalendertage (`inKalendertage`) - nicht je Tag gerechnet, denn ein
+ * Fenster vom Vorabend und der Konflikt zweier Naechte brauchen die Nachbartage. Tage dazwischen, die die
+ * Liste nicht zeigt, werden mitgerechnet und verworfen.
+ *
+ * Rein; die Tagesmenge bestimmt die Liste ([baueWeckerTage]), nicht diese Funktion.
+ */
+internal fun baenderFuerTage(tage: List<LocalDate>, eingabe: TagesbandEingabe): Map<LocalDate, Tagesband> {
+    if (tage.isEmpty()) return emptyMap()
+    val zone = eingabe.zone
+    val von = tage.min().atStartOfDay(zone).toInstant().toEpochMilli()
+    val bis = tage.max().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val jeTag = inKalendertage(baender(eingabe, von, bis)).associateBy { it.datum }
+    return tage.mapNotNull { datum -> jeTag[datum]?.let { datum to it } }.toMap()
+}

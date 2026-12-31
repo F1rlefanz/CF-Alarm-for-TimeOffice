@@ -4,7 +4,11 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.LichtQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Quelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.TagesbandEingabe
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -646,5 +650,49 @@ class WeckerTageTest {
         // ohne Eintrag (lichtOhneEintrag) UND die Tagesschranke (lichtMoeglich), die jeden Tag trifft.
         val stumm = tage(listOf(ohneEintrag.copy(isSilent = true)), wirkungen = wirkungen).single()
         assertEquals(listOf(Kaertchen.LICHT), stumm.kaertchen)
+    }
+
+    // --- Tagesbaender der Liste (#289) ------------------------------------------------------------
+
+    private fun bandEingabe(freieTage: Set<LocalDate> = emptySet(), wecker: Quelle<List<AlarmInfo>> = Quelle.Bekannt(emptyList())) = TagesbandEingabe(
+        typen = Quelle.Bekannt(ShiftConfig()),
+        spannen = Quelle.Bekannt(emptyList()),
+        wecker = wecker,
+        licht = Quelle.Bekannt(LichtQuelle(konfiguriert = false, regeln = emptyList()) { _, _, _, _ -> null }),
+        zone = berlin,
+        freieTage = freieTage
+    )
+
+    @Test
+    fun `baenderFuerTage liefert genau die Tage der Liste, auch mit Luecke dazwischen`() {
+        val montag = LocalDate.of(2026, 10, 19)
+        val tage = listOf(montag, montag.plusDays(3))
+        val baender = baenderFuerTage(tage, bandEingabe())
+        assertEquals(tage, baender.keys.toList())
+        assertEquals(1440, baender.getValue(montag).minutenAmTag)
+        assertTrue(baenderFuerTage(emptyList(), bandEingabe()).isEmpty())
+    }
+
+    @Test
+    fun `baenderFuerTage nimmt die Freigabe der Liste und den Tag mit Zeitumstellung in seiner echten Laenge`() {
+        val umstellung = LocalDate.of(2026, 10, 25)
+        val baender = baenderFuerTage(listOf(umstellung.minusDays(1), umstellung), bandEingabe(freieTage = setOf(umstellung)))
+        assertTrue(baender.getValue(umstellung).freigegeben)
+        assertFalse(baender.getValue(umstellung.minusDays(1)).freigegeben)
+        assertEquals(1500, baender.getValue(umstellung).minutenAmTag)
+    }
+
+    @Test
+    fun `ein unlesbarer Alarm-Bestand steht als nicht lesbar am Tag, nie als leeres Band`() {
+        val tag = LocalDate.of(2026, 10, 19)
+        val band = baenderFuerTage(listOf(tag), bandEingabe(wecker = Quelle.Unbekannt)).getValue(tag)
+        // Auch das Licht haengt am Bestand (es startet am echten Wecker): beide Spuren fehlen, keine steht leer da.
+        assertEquals(
+            listOf(
+                com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Spur.LICHT,
+                com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Spur.WECKER
+            ),
+            band.nichtLesbar
+        )
     }
 }

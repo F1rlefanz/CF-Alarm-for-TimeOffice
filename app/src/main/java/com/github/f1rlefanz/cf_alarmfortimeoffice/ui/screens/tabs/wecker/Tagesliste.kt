@@ -1,6 +1,8 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,49 +11,74 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DoNotDisturbOn
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Spur
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Tagesband
+import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.CompactContentPadding
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.KnopfZeile
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LEISTE_HOEHE_DP
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LeistenFarben
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.MIN_BREITE_ANTEIL
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.TagesleisteTexte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.zeichneBalken
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.zeileDp
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.CodeMarke
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.warning
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.theme.SpacingConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.FreigabeArt
-import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.Kaertchen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SchichtWirkung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.WeckerEintrag
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.WeckerTag
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.alsText
+import java.time.Duration
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Was eine Tageskarte und das Bottom-Sheet bedienen koennen. Die Aktionen rufen die BESTEHENDEN
@@ -72,15 +99,99 @@ internal class TagesAktionen(
 )
 
 /**
- * Eine Karte je Tag: Datum, Dienst(e), die Wecker und die Kaertchen. Antippen oeffnet das
- * Bottom-Sheet ([TagDetails]); „Nicht wecken“/„Doch wecken“ und „Zurücknehmen“ stehen direkt an
- * ihrer Zeile.
+ * Der Kopf einer Tageskarte (Prototyp `woche`: `code`, `name`). Rein, damit der Wortlaut ein JVM-Test sein kann.
+ *
+ * @param kategorie die Farbe des Code-Chips: die Kategorie des Typs des Tages; `null` = die feste Zeile
+ *   „Ohne Kalendereintrag“ (gestrichelt, wie in der Typ-Liste) - auch an einem freigegebenen Tag, der sich wie ein
+ *   Tag ohne Eintrag verhaelt (Prototyp: dort steht der Code des ausgefallenen Dienstes im Chip der festen Zeile).
+ * @param name Zeile unter dem Datum; `null` = nichts zu sagen (ein Tag nur mit eigenen Weckern).
+ */
+internal data class TagesbandKopf(val code: String, val kategorie: ShiftKategorie?, val name: String?)
+
+/**
+ * Der Code im Chip, wenn der Kalender keinen kennt: „–“ (Prototyp `PLAN`). Bewusst auch an einem Diensttag, dessen
+ * Termin die App noch nicht geladen hat (`tagesCodes` kennt nur den geladenen Teil, #302) - „–“ heisst im Chip
+ * „kein Code bekannt“, der Name daneben nennt den Typ trotzdem.
+ */
+internal const val KEIN_CODE: String = "–"
+
+/**
+ * PURE, TESTBAR: Code, Chip-Farbe und Name des Tages.
+ *
+ * - **Freigegebener Tag** (gleich aus welcher Quelle): „Dienst fällt aus (<Typ>) – wie ohne Eintrag“, der Typ ist
+ *   der des Dienstes, der ausfaellt (die Liste nennt ihn auch dort, `WeckerTag.schichten`); ohne bekannten Dienst
+ *   „Dienst fällt aus – wie ohne Eintrag“.
+ * - **Diensttag:** der Name des Typs (mehrere: durch „ · “ getrennt), die Kategorie des ersten.
+ * - **Tag ohne Eintrag mit eigenem Wecker** („wie <Typ>“, `AlarmUseCase.istOhneEintragWecker`): „Nichts eingetragen –
+ *   verhält sich wie <Typ>“. Das ist ein POSITIVES Signal (der Wecker existiert), nie der Schluss aus einem
+ *   fehlenden Code.
+ * - Sonst kein Name.
+ *
+ * Den Typ findet `findDefinitionFor` wie die Laufzeit (`reinerSchichtname`: ohne „(Manuell)“); ein unbekannter
+ * Name steht, wie er ist.
+ */
+internal fun tagesbandKopf(tag: WeckerTag, code: String?, config: ShiftConfig?): TagesbandKopf {
+    fun typVon(name: String): ShiftDefinition? = config?.findDefinitionFor(reinerSchichtname(name))
+    fun typName(name: String): String = typVon(name)?.name ?: reinerSchichtname(name)
+
+    val dienste = tag.schichten.map { typName(it.name) }.distinct()
+    val ohneEintragTyp = tag.eintraege.filterIsInstance<WeckerEintrag.Wecker>()
+        .firstOrNull { AlarmUseCase.istOhneEintragWecker(it.alarm) }
+        ?.let { typName(it.alarm.shiftName) }
+    val chipCode = code?.takeIf { it.isNotBlank() } ?: KEIN_CODE
+    return when {
+        tag.freigegeben -> TagesbandKopf(
+            chipCode, null,
+            if (dienste.isEmpty()) "Dienst fällt aus – wie ohne Eintrag"
+            else "Dienst fällt aus (${dienste.joinToString(" · ")}) – wie ohne Eintrag"
+        )
+        dienste.isNotEmpty() -> TagesbandKopf(
+            chipCode, tag.schichten.firstNotNullOfOrNull { typVon(it.name) }?.kategorie, dienste.joinToString(" · ")
+        )
+        ohneEintragTyp != null -> TagesbandKopf(chipCode, null, "Nichts eingetragen – verhält sich wie $ohneEintragTyp")
+        else -> TagesbandKopf(chipCode, null, null)
+    }
+}
+
+/** Die Stunden der Achse unter dem Band (Prototyp `.achse`: „6“, „12“, „18“). */
+private val ACHSEN_STUNDEN = listOf(6, 12, 18)
+
+/**
+ * Wo die Achsenmarken auf dem Band stehen (Anteil 0..1): an der UHRZEIT, nicht bei einem Viertel der Breite. An
+ * einem Tag mit Zeitumstellung (23 oder 25 Stunden, `Tagesband.minutenAmTag`) liegt 06:00 nach 5 bzw. 7 verstrichenen
+ * Stunden - genau dort rechnen auch die Balken. Das Gitter folgt denselben Stellen.
+ */
+internal fun achsenAnteile(band: Tagesband, zone: ZoneId): List<Pair<Int, Float>> {
+    val beginn = band.datum.atStartOfDay(zone)
+    return ACHSEN_STUNDEN.map { stunde ->
+        val minuten = Duration.between(beginn, band.datum.atTime(stunde, 0).atZone(zone)).toMinutes().toInt()
+        stunde to band.anteil(minuten)
+    }
+}
+
+/** Die Beschreibung des Bandes fuer TalkBack - es ist ein Bild, die Ereignisse stehen im Blatt des Tages. */
+internal const val BAND_BESCHREIBUNG: String = "Tagesband von 0 bis 24 Uhr"
+
+/** Der Konflikttext unter dem Band: nur die Konflikte, die an DIESEM Tag beginnen (Prototyp `meine`). */
+internal fun konfliktText(band: Tagesband): String? =
+    band.konflikte.filter { it.beginntHier }.joinToString(" ") { it.text }.takeIf { it.isNotBlank() }
+
+/**
+ * Eine Karte je Tag (Prototyp `woche`): Kopf mit Code-Chip, Datum und Name, darunter das Band von 0 bis 24 Uhr mit der
+ * Achse und - nur wenn zwei Tage dieselbe Nacht wollen - der Konflikttext in Warnfarbe. Darunter bleiben, was der Nutzer
+ * bedient: je Wecker die Zeile mit „Nicht wecken“/„Doch wecken“ und die Freigabe des Tages. Antippen oeffnet das
+ * Bottom-Sheet ([TagDetails]).
+ *
+ * @param band `null` = kein Band: noch nicht gerechnet, oder es gilt Pause bzw. Automatik aus (dann wirkt weder Dimmer
+ *   noch „Nicht stören“, und ein Band zeigte, was der Backstop verhindert).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TagKarte(
     tag: WeckerTag,
     heute: LocalDate,
+    kopf: TagesbandKopf,
+    band: Tagesband?,
     aktionen: TagesAktionen,
     onOeffnen: () -> Unit
 ) {
@@ -102,7 +213,15 @@ internal fun TagKarte(
                 .padding(SpacingConstants.PADDING_CARD),
             verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL)
         ) {
-            TagKopf(tag, heute)
+            TagesbandKopfZeile(tag, heute, kopf)
+
+            if (band != null) {
+                TagesBand(band)
+                konfliktText(band)?.let { text ->
+                    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.warning)
+                }
+                if (band.nichtLesbar.isNotEmpty()) GedaempfterText(TagesleisteTexte.nichtLesbar(band.nichtLesbar))
+            }
 
             val mehrereSchichten = tag.schichten.size > 1
             tag.eintraege.forEach { eintrag ->
@@ -151,15 +270,114 @@ internal fun TagKarte(
                 }
                 null -> Unit
             }
+        }
+    }
+}
 
-            if (tag.kaertchen.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL),
-                    verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL)
-                ) {
-                    tag.kaertchen.forEach { Etikett(kaertchenText(it), EtikettTon.WIRKUNG, kaertchenSymbol(it)) }
+/**
+ * Die Kopfzeile (Prototyp `.tagkopf`): Code-Chip in der Farbe der Kategorie, Datum (fett) mit „heute“/„morgen“ und
+ * darunter klein der Name; rechts ein Pfeil, denn die Karte oeffnet ihr Blatt.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagesbandKopfZeile(tag: WeckerTag, heute: LocalDate, kopf: TagesbandKopf) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CodeMarke(kopf.code, kopf.kategorie)
+        Column(modifier = Modifier.weight(1f)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    tagUeberschrift(tag.datum),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                relativerTag(tag.datum, heute)?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            kopf.name?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * Das Band eines Tages (Prototyp `.strip.g24` + `.achse`): ein Streifen von 0 bis 24 Uhr mit einer Zeile je Spur, dem
+ * Wecker als rotem Strich und den Dimm-Konflikten als roter gestrichelter Rahmen. Farben und Zeilen wie die Leiste der
+ * Typ-Seite ([LeistenFarben], [zeichneBalken]); die Anteile rechnen ueber die ECHTE Laenge des Tages.
+ */
+@Composable
+private fun TagesBand(band: Tagesband) {
+    val dunkel = isSystemInDarkTheme()
+    val flaeche = MaterialTheme.colorScheme.surfaceContainer
+    val gitter = MaterialTheme.colorScheme.outline
+    val farben = remember(dunkel) { Spur.entries.associateWith { LeistenFarben.farbe(it, dunkel) } }
+    val achse = remember(band) { achsenAnteile(band, ZoneId.systemDefault()) }
+    Column {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(LEISTE_HOEHE_DP.dp)
+                .semantics { contentDescription = BAND_BESCHREIBUNG }
+        ) {
+            val breite = size.width
+            val dp = density
+            drawRoundRect(flaeche, cornerRadius = CornerRadius(10 * dp))
+            achse.forEach { (_, anteil) ->
+                drawRect(gitter, Offset(breite * anteil - 0.5f * dp, 0f), Size(1f * dp, size.height))
+            }
+            band.balken.forEach { balken ->
+                if (zeileDp(balken.spur) == null) return@forEach
+                val links = breite * band.anteil(balken.vonMin)
+                val laenge = max(breite * MIN_BREITE_ANTEIL, breite * (band.anteil(balken.bisMin) - band.anteil(balken.vonMin)))
+                zeichneBalken(balken.spur, farben.getValue(balken.spur), links, laenge)
+            }
+            // Prototyp `.konflikt`: 2 dp gestrichelter roter Rahmen, 15 dp von oben, 13 dp hoch, Radius 6.
+            band.konflikte.forEach { konflikt ->
+                val links = breite * band.anteil(konflikt.vonMin) + 1f * dp
+                val laenge = max(breite * MIN_BREITE_ANTEIL, breite * (band.anteil(konflikt.bisMin) - band.anteil(konflikt.vonMin))) - 2f * dp
+                if (laenge > 0f) {
+                    drawRoundRect(
+                        farben.getValue(Spur.WECKER),
+                        Offset(links, 16f * dp),
+                        Size(laenge, 11f * dp),
+                        CornerRadius(6 * dp),
+                        style = Stroke(2f * dp, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f * dp, 3f * dp)))
+                    )
+                }
+            }
+            band.weckpunkte.forEach { wecker ->
+                drawRect(
+                    farben.getValue(Spur.WECKER),
+                    Offset(breite * band.anteil(wecker.minute) - 1f * dp, 0f),
+                    Size(3f * dp, size.height)
+                )
+            }
+        }
+        BandAchse(achse)
+    }
+}
+
+/** Die Zahlen unter dem Band, jede mittig unter ihrer Uhrzeit (Prototyp `.achse`, 11 px). */
+@Composable
+private fun BandAchse(anteile: List<Pair<Int, Float>>) {
+    val farbe = MaterialTheme.colorScheme.onSurfaceVariant
+    Layout(
+        content = { anteile.forEach { (stunde, _) -> Text(stunde.toString(), fontSize = 11.sp, color = farbe, maxLines = 1, softWrap = false) } },
+        modifier = Modifier.fillMaxWidth()
+    ) { messbar, constraints ->
+        val platten = messbar.map { it.measure(Constraints()) }
+        val breite = constraints.maxWidth
+        layout(breite, platten.maxOf { it.height }) {
+            platten.forEachIndexed { i, p -> p.placeRelative((breite * anteile[i].second).roundToInt() - p.width / 2, 0) }
         }
     }
 }
@@ -473,12 +691,4 @@ private fun GedaempfterText(text: String, modifier: Modifier = Modifier) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
     )
-}
-
-/** Dieselben Symbole wie an der Stelle, die die Funktion einstellt (Tab bzw. Einstellung). */
-private fun kaertchenSymbol(kaertchen: Kaertchen): ImageVector = when (kaertchen) {
-    Kaertchen.NICHT_STOEREN -> Icons.Default.DoNotDisturbOn
-    Kaertchen.DIMMEN -> Icons.Default.DarkMode
-    Kaertchen.LICHT -> Icons.Default.Lightbulb
-    Kaertchen.RUFBEREITSCHAFT -> Icons.Default.PhoneInTalk
 }

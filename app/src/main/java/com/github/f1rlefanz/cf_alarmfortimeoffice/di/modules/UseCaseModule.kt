@@ -2,6 +2,8 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.di.modules
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerUseCase
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerVerwaltung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueBridgeUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueLightUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
@@ -81,4 +83,10 @@ abstract class UseCaseModule {
     abstract fun bindEigeneWeckerAbgleicher(
         impl: EigeneWeckerAbgleich
     ): EigeneWeckerAbgleicher
+
+    /** #292: eigene Wecker anlegen, aendern, ein- und ausschalten, loeschen. */
+    @Binds
+    abstract fun bindEigeneWeckerVerwaltung(
+        impl: EigeneWeckerUseCase
+    ): EigeneWeckerVerwaltung
 }

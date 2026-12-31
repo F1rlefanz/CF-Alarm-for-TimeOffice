@@ -12,6 +12,9 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.TypLicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService.Companion.SnoozeEntry
+import com.github.f1rlefanz.cf_alarmfortimeoffice.service.SchlummerAbbruch
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.IAlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -22,6 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
@@ -102,6 +106,15 @@ private const val LICHT_NICHT_VERBUNDEN = "Lichtregeln eigener Wecker sind hier 
  *   einem ganzen Wecker, sonst liefe die Pruefung an ihm vorbei. Abgelehnt = nichts gespeichert, der
  *   Grund in der Meldung. Aendert sich NUR das Licht, entfaellt der Abgleich: kein Vorkommen verschiebt
  *   sich, und ein Fehlschlag beim Stellen eines anderen Vorkommens naehme sonst die Lichtregel zurueck.
+ * - **Loeschen und Ausschalten brechen den schwebenden Schlummer der Vorkommen ab (#314)**: ausdruecklicher
+ *   Nutzerwille wie Master-Pause und „Automatische Alarme aus“. Der Abgleich raeumt nur kuenftige
+ *   Vorkommen; ein geschlummertes ist verstrichen und liegt in einem eigenen Slot - ohne den Abbruch
+ *   klingelte der geloeschte Wecker noch einmal, und ohne seinen Eintrag waere er im `AlarmReceiver`
+ *   von einem manuellen Wecker nicht zu unterscheiden (fremdes Licht eines gleichnamigen Typs).
+ *   ERST nach der Bestaetigung (`Pruefung.Stimmt`); eine Ruecknahme laesst ihn stehen. NICHT bei
+ *   [aendern] (Zeit, Name, stumm, Dimmen, „Nicht stoeren“), nicht bei Lichtregeln, nicht im Abgleich.
+ *   Zuordnung ueber die Kennung ([gehoertSnoozeZuEigenemWecker]). Nicht sicher abgebrochen (Merker
+ *   unlesbar, Abbruch abgelehnt) heisst erledigt MIT Hinweis, nie stiller Erfolg.
  * - Die Vorgaenge laufen nacheinander ([sperre]) und `NonCancellable`: ein verlassener Bildschirm
  *   bricht keine halbe Ruecknahme ab. Die Doppeltipp-Sperre ist die des ViewModels - eine
  *   Mutex REIHT EIN, sie entprellt nicht.
@@ -123,7 +136,12 @@ class EigeneWeckerUseCase internal constructor(
     private val jetzt: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     /** Dimmer und DND neu armieren (siehe Klasse); im Test ohne Wirkung, wenn nicht mitgegeben. */
-    private val nacharmieren: suspend (anlass: String) -> Unit = {}
+    private val nacharmieren: suspend (anlass: String) -> Unit = {},
+    /**
+     * Bricht die schwebenden Schlummer ab, deren Merker-Eintrag die Funktion erfuellt (#314,
+     * `AlarmManagerService.cancelSnoozesWo`); im Test ohne Wirkung, wenn nicht mitgegeben.
+     */
+    private val schlummerAbbrechen: (gehoertDazu: (SnoozeEntry) -> Boolean) -> SchlummerAbbruch = { SchlummerAbbruch.NICHTS }
 ) : EigeneWeckerVerwaltung {
 
     @Inject
@@ -135,7 +153,8 @@ class EigeneWeckerUseCase internal constructor(
         masterPausePrefs: MasterPausePrefs,
         shiftConfigRepository: IShiftConfigRepository,
         kalenderVorausschauPrefs: KalenderVorausschauPrefs,
-        zeitkettenArmierer: ZeitkettenArmierer
+        zeitkettenArmierer: ZeitkettenArmierer,
+        alarmManagerService: AlarmManagerService
     ) : this(
         store = store,
         abgleicher = abgleicher,
@@ -144,7 +163,8 @@ class EigeneWeckerUseCase internal constructor(
         automatikAn = { shiftConfigRepository.getCurrentShiftConfig().getOrThrow().autoAlarmEnabled },
         vorausschauTage = { kalenderVorausschauPrefs.tageNow() },
         skipStatus = { alarmSkipUseCase.getSkipStatus().getOrNull() },
-        nacharmieren = { anlass -> zeitkettenArmierer.armiere(anlass) }
+        nacharmieren = { anlass -> zeitkettenArmierer.armiere(anlass) },
+        schlummerAbbrechen = { gehoertDazu -> alarmManagerService.cancelSnoozesWo(SCHLUMMER_ANLASS, gehoertDazu) }
     )
 
     private val sperre = Mutex()
@@ -189,7 +209,13 @@ class EigeneWeckerUseCase internal constructor(
         val liste = store.lesen().getOrElse { return@vorgang VorgangsErgebnis.Fehler(lesefehler(it)) }
         val vorher = liste.firstOrNull { it.id == id }
             ?: return@vorgang VorgangsErgebnis.Fehler(NICHT_MEHR_DA)
-        aendereUnterSperre(vorher, vorher.copy(aktiv = aktiv))
+        val ergebnis = aendereUnterSperre(vorher, vorher.copy(aktiv = aktiv))
+        // AUSSCHALTEN bricht den schwebenden Schlummer ab (#314) - nur ein bestaetigtes: beim
+        // Ausschalten ist `Erledigt` genau `Pruefung.Stimmt` (ausgesetzt gibt es dort nicht), eine
+        // Ruecknahme ist `Fehler`. Ein schon ausgeschalteter Wecker hat nichts zu bestaetigen.
+        if (aktiv || !vorher.aktiv || ergebnis !is VorgangsErgebnis.Erledigt) return@vorgang ergebnis
+        val schlummer = brecheSchlummerAb(vorher, "ausgeschaltet") ?: return@vorgang ergebnis
+        VorgangsErgebnis.Erledigt(hinweis = listOfNotNull(ergebnis.hinweis, schlummer).joinToString(" "))
     }
 
     override suspend fun loeschen(id: String): VorgangsErgebnis = vorgang("loeschen") {
@@ -200,7 +226,9 @@ class EigeneWeckerUseCase internal constructor(
         when (val pruefung = raeumeUndEntferne(vorher, "Wecker geloescht")) {
             Pruefung.Stimmt -> {
                 Logger.business(LogTags.ALARM, "🗑️ EIGENER WECKER geloescht: $id")
-                VorgangsErgebnis.Erledigt()
+                // ERST JETZT der schwebende Schlummer (#314): bestaetigt entfernt. In der Ruecknahme
+                // unten bleibt er stehen - ein zurueckgeholter Wecker mit totem Schlummer waere stumm.
+                VorgangsErgebnis.Erledigt(hinweis = brecheSchlummerAb(vorher, "geloescht"))
             }
             else -> {
                 // Ein Abbruch abgelehnt oder der Bestand unlesbar: Wecker und Eintrag bleiben -
@@ -319,6 +347,29 @@ class EigeneWeckerUseCase internal constructor(
     }
 
     private enum class Wiederherstellung { GESTELLT, GESPEICHERT, NICHT_GESTELLT, NICHT_GESCHRIEBEN }
+
+    /**
+     * Bricht den schwebenden Schlummer der Vorkommen von [wecker] ab (#314) - NUR nach BESTAETIGTEM
+     * Loeschen oder Ausschalten (siehe Klasse). Zuordnung: [gehoertSnoozeZuEigenemWecker].
+     * Rueckgabe: der Hinweis fuer die Anzeige, `null` = keiner seiner Schlummer kann mehr klingeln.
+     * Wirft nie: ein Fehler hier macht aus einem gelungenen Loeschen keinen Fehlschlag.
+     */
+    private fun brecheSchlummerAb(wecker: EigenerWecker, anlass: String): String? {
+        val zone = zone()
+        val abbruch = try {
+            schlummerAbbrechen { gehoertSnoozeZuEigenemWecker(it, wecker.id, zone) }
+        } catch (e: Exception) {
+            Logger.e(LogTags.ALARM, "EIGENER WECKER: Schlummer von ${wecker.id} nicht abbrechbar ($anlass)", e)
+            SchlummerAbbruch(abgebrochen = 0, gescheitert = 0, merkerUnlesbar = true)
+        }
+        if (abbruch.abgebrochen > 0) {
+            Logger.business(LogTags.ALARM, "😴🚫 EIGENER WECKER ${wecker.id} $anlass: ${abbruch.abgebrochen} schwebende(r) Schlummer abgebrochen")
+        }
+        if (abbruch.vollstaendig) return null
+        // WARN+ landet im Release-Log: ein Wecker, der nach dem Loeschen noch einmal klingeln kann.
+        Logger.w(LogTags.ALARM, "⚠️ EIGENER WECKER ${wecker.id} $anlass, aber sein Schlummer ist nicht sicher abgebrochen ($abbruch)")
+        return hinweisSchlummer(wecker.name)
+    }
 
     /**
      * Abgleich, dann am Bestand nachsehen, ob [soll] so steht, wie er soll. Ein Vorkommen-Fenster
@@ -442,6 +493,12 @@ class EigeneWeckerUseCase internal constructor(
         private const val MS_PRO_TAG = 24L * 60L * 60L * 1000L
         /** Praefix der WARN-Zeile, falls eine Kette nicht nachzieht (`ZeitkettenArmierer.armiere`). */
         private const val ARMIER_ANLASS = "EIGENER_WECKER"
+        /** Praefix der Log-Zeilen in `AlarmManagerService.cancelSnoozesWo`. */
+        private const val SCHLUMMER_ANLASS = "EIGENER WECKER"
+
+        /** Hinweis, wenn ein Schlummer nicht sicher abgebrochen ist (#314) - erledigt, aber kein stiller Erfolg. */
+        fun hinweisSchlummer(name: String): String =
+            "Falls „$name“ gerade schlummert, kann er noch einmal klingeln – das Schlummern ließ sich nicht abbrechen."
 
         const val MELDUNG_PAUSE = "Hintergrunddienste sind pausiert – bitte zuerst die Master-Pause beenden"
         const val MELDUNG_AUTOMATIK =
@@ -529,4 +586,28 @@ internal fun lichtMangel(vorher: TypLicht, neu: TypLicht): String? {
     fun doppelte(liste: List<HueScheduleRule>) = liste.groupBy { it.id }.filterValues { it.size > 1 }.keys
     if ((doppelte(regeln) - doppelte(bisher)).isNotEmpty()) return "Diese Regel gibt es bereits."
     return null
+}
+
+/**
+ * REINE FUNKTION (#314): gehoert dieser Merker-Eintrag eines schwebenden Schlummers zum eigenen Wecker
+ * [weckerId]?
+ *
+ * Zuordnung ueber die KENNUNG, NIE ueber den Namen (Festlegung in #296): das Vorkommen heisst
+ * „<Name> (Manuell)“ wie jeder manuelle Wecker, und ein gleichnamiger Wecker oder Typ duerfte seinen
+ * Schlummer nicht verlieren. Der Eintrag gehoert dazu, wenn seine `id` fuer einen Kandidatentag gleich
+ * `eigeneAlarmId(weckerId, tag)` ist - so, wie `armSnooze` ihn schreibt: `id` ist die Kennung des
+ * Vorkommens (`EXTRA_ALARM_ID`), [SnoozeEntry.weckzeit] dessen GEPLANTE Weckzeit (aus
+ * `GeklingelteWeckzeiten`, beim erneuten Schlummern vom Vorgaenger geerbt).
+ * - Mit Anker: dessen Tag in [zone], je ein Tag Rand fuer einen Zonenwechsel zwischen Stellen und
+ *   Schlummern (wie `AlarmReceiver.hueZiel`).
+ * - Ohne Anker (die geklingelte Weckzeit war nicht lesbar): der Tag der Schlummer-Zeit und der davor -
+ *   ein Schlummer liegt nach seiner Weckzeit.
+ * Mehr Kandidatentage kosten keine Sicherheit: die Identitaet traegt der Hash aus Kennung UND Datum, den
+ * Eintrag eines anderen Weckers trifft er praktisch nie.
+ */
+internal fun gehoertSnoozeZuEigenemWecker(eintrag: SnoozeEntry, weckerId: String, zone: ZoneId): Boolean {
+    fun tag(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+    val tage = eintrag.weckzeit?.let { anker -> tag(anker).let { listOf(it, it.minusDays(1), it.plusDays(1)) } }
+        ?: tag(eintrag.triggerTime).let { listOf(it, it.minusDays(1)) }
+    return tage.any { eigeneAlarmId(weckerId, it) == eintrag.id }
 }

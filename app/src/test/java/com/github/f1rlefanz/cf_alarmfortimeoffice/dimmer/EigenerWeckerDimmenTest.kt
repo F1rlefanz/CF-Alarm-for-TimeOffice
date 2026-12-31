@@ -5,7 +5,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
 import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.keineFreienTage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
@@ -15,6 +17,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.TypDimmFenster
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.TypDimmen
+import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpanStore
@@ -207,5 +210,31 @@ class EigenerWeckerDimmenTest {
         // und ein Wecker ohne Fenster traegt nichts zur Zeitleiste bei - gestellt stuende er dort.)
         assertEquals(listOf(um(montag, 21)..um(dienstag, 5)), tag.map { it.range })
         assertEquals(listOf(50), tag.map { it.strength })
+    }
+
+    @Test
+    fun `Nach jedem Vorgang an einem eigenen Wecker werden Dimmer und Nicht stoeren neu armiert - auch nach einem gescheiterten`() = runTest {
+        // Weckzeit, Wochentage, Aktiv-Schalter und Dimm-Einstellung verschieben Fenstergrenzen: ohne das
+        // Nacharmieren wirkte eine Aenderung erst mit dem naechsten Tick (bis zu 6 h spaeter). Der Store
+        // ist hier GESPERRT (vor der Entsperrung) - jeder Vorgang scheitert, und auch dann wird armiert
+        // (eine Ruecknahme schreibt ebenfalls).
+        val anlaesse = mutableListOf<String>()
+        val verwaltung = EigeneWeckerUseCase(
+            store = storeMit(emptyList(), entsperrt = false),
+            abgleicher = EigeneWeckerAbgleicher.KEINER,
+            alarmRepository = mock<IAlarmRepository>(),
+            pausiert = { false },
+            automatikAn = { true },
+            vorausschauTage = { 7 },
+            skipStatus = { null },
+            nacharmieren = { anlaesse += it }
+        )
+
+        verwaltung.anlegen(dienstagsWecker())
+        verwaltung.aendern(dienstagsWecker())
+        verwaltung.aktivSetzen(idA, aktiv = false)
+        verwaltung.loeschen(idA)
+
+        assertEquals(List(4) { "EIGENER_WECKER" }, anlaesse)
     }
 }

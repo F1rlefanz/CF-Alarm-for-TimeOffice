@@ -51,6 +51,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WECKER_
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WeckerBereich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.WeckerZustand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.alsSkipLage
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.konfliktTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.leerzustandText
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.nichtWeckenHinweis
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.tagesCodes
@@ -452,6 +453,7 @@ private fun GestellteWecker(
     onOeffnen: (LocalDate) -> Unit
 ) {
     ListenUeberschrift(WeckerBereich.GESTELLTE_WECKER.titel)
+    val konflikte = remember(tage, baender) { baender?.let { konfliktTexte(tage.map { t -> t.datum }, it) }.orEmpty() }
 
     if (tage.isEmpty()) {
         Text(
@@ -467,6 +469,7 @@ private fun GestellteWecker(
                     heute = heute,
                     kopf = tagesbandKopf(tag, codes[tag.datum], config),
                     band = baender?.get(tag.datum),
+                    konflikt = konflikte[tag.datum],
                     aktionen = aktionen,
                     onOeffnen = { onOeffnen(tag.datum) }
                 )

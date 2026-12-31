@@ -421,11 +421,12 @@ class ShiftViewModel @Inject constructor(
     val tagesbandQuellen: StateFlow<TagesbandQuellen?> = combine(
         tagesleisteQuellen.filterNotNull(),
         weckerQuelle().fehlerAlsUnbekannt("Wecker-Bestand"),
+        spannenFuerBaender().fehlerAlsUnbekannt("Schichtspannen"),
         vorgabeWaerme()
-    ) { leiste, wecker, waerme ->
+    ) { leiste, wecker, spannen, waerme ->
         TagesbandQuellen(
             typen = leiste.typen,
-            spannen = leiste.spannen,
+            spannen = spannen,
             wecker = wecker,
             licht = leiste.licht,
             tageslicht = leiste.tageslicht,
@@ -1289,14 +1290,30 @@ class ShiftViewModel @Inject constructor(
         }
 
     /**
-     * Der Alarm-Bestand fuer die Tagesbaender: `activeAlarms` loest nur aus, der WERT kommt strikt aus
-     * `getAllAlarms()` (ein `Result`) - ein Lesefehler wird [Quelle.Unbekannt], nie die leere Liste, sonst
-     * zeigte jeder Tag "kein Wecker".
+     * Der Alarm-Bestand fuer die Tagesbaender: `activeAlarms` loest nur aus, der Wert kommt aus `getAllAlarms()`
+     * (ein `Result`) - scheitert der Aufruf, ist die Quelle [Quelle.Unbekannt]. GRENZE: `getAllAlarms()` liefert bei
+     * einem unlesbaren Bestand `success(leer)`; verraten wuerde es nur `isPersistenceBlocked()` des Repositorys, das
+     * `IAlarmUseCase` nicht anbietet (siehe das Folge-Issue zu #289).
      */
     private fun weckerQuelle(): Flow<Quelle<List<AlarmInfo>>> =
         alarmUseCase.activeAlarms.map {
             alarmUseCase.getAllAlarms().alsQuelle("Wecker-Bestand") { alarme -> alarme }
         }
+
+    /**
+     * Die Schichtspannen fuer die Tagesbaender: wie [spannenQuelle], ZUSAETZLICH bei jeder Aenderung des
+     * Alarm-Bestands neu gelesen. Der Kalender-Sync setzt die Events VOR `syncAlarms()` (#211), das die Spannen
+     * erst schreibt; der Bestand aendert sich danach (`persistShiftSpans` laeuft vor `saveAlarm`), also steht
+     * mit dem neuen Wecker auch sein Dienst im Band - sonst stuende der neue Weckstrich zum alten Eintrag.
+     */
+    private fun spannenFuerBaender(): Flow<Quelle<List<ShiftSpan>>> = flow {
+        val store = shiftSpanStore.get()
+        emitAll(
+            combine(calendarStateHolder.events, spannenAusloeser, alarmUseCase.activeAlarms) { _, _, _ ->
+                store.spansNow().alsQuelle("Schichtspannen") { spannen -> spannen }
+            }
+        )
+    }
 
     /**
      * Die Vorgabe-Farbwaerme (`dim_warmth`): nur der Gleichstand zweier Dimm-Spannen haengt daran. Bei einem

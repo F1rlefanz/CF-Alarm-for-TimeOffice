@@ -2,6 +2,7 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
@@ -136,14 +137,35 @@ class TagesbandKopfTest {
     }
 
     @Test
-    fun `unter dem Band steht nur der Konflikt, der an diesem Tag beginnt`() {
-        val konflikte = listOf(
-            KonfliktBereich(0, 60, "Aus dem Vortag.", beginntHier = false),
-            KonfliktBereich(1200, 1440, "Dieselbe Nacht gehört zwei Tagen.", beginntHier = true)
-        )
-        val b = Tagesband(LocalDate.of(2026, 10, 14), 1440, emptyList(), emptyList(), konflikte, emptyList(), emptyList(), false)
-        assertEquals("Dieselbe Nacht gehört zwei Tagen.", konfliktText(b))
-        assertNull(konfliktText(b.copy(konflikte = konflikte.take(1))))
-        assertNull(konfliktText(b.copy(konflikte = emptyList())))
+    fun `ein freigegebener Tag nennt keinen eigenen Wecker als ausfallenden Dienst`() {
+        val tag = LocalDate.of(2026, 10, 15)
+        val eigener = alarm(3, "2026-10-15T08:00", name = "Spätdienst" + MANUELLER_ALARM_SUFFIX, eventId = "")
+            .copy(shiftId = "manual_3")
+        val mitDienst = tage(alarme = listOf(alarm(1, "2026-10-15T05:00"), eigener), hand = setOf(tag))
+        assertEquals("Dienst fällt aus (Frühdienst) – wie ohne Eintrag", tagesbandKopf(mitDienst.single(), "F", config).name)
+        // Ohne Dienst am Tag bleibt nur der eigene Wecker: kein ausfallender Dienst, kein erfundener Typ.
+        val nurEigener = tage(alarme = listOf(eigener), hand = setOf(tag))
+        assertEquals("Dienst fällt aus – wie ohne Eintrag", tagesbandKopf(nurEigener.single(), null, config).name)
+        // Und ein Tag NUR mit eigenem Wecker bekommt weder Typname noch Dienstfarbe.
+        assertEquals(TagesbandKopf("–", null, null), tagesbandKopf(tage(alarme = listOf(eigener)).single(), null, config))
+    }
+
+    private fun band(datum: LocalDate, vararg texte: String) = Tagesband(
+        datum, 1440, emptyList(), emptyList(), texte.map { KonfliktBereich(0, 60, it, beginntHier = false) },
+        emptyList(), emptyList(), false
+    )
+
+    @Test
+    fun `der Konfliktsatz steht am ersten angezeigten Tag, den der Konflikt beruehrt, und nur einmal`() {
+        val mo = LocalDate.of(2026, 10, 19)
+        val di = mo.plusDays(1)
+        val satz = "Dieselbe Nacht gehört zwei Tagen: So … und Mo …."
+        // Der Beginn-Tag (So) steht nicht in der Liste: der Satz gehoert an den Montag, nicht ins Leere.
+        assertEquals(mapOf(mo to satz), konfliktTexte(listOf(mo, di), mapOf(mo to band(mo, satz), di to band(di))))
+        // Beruehrt der Konflikt zwei angezeigte Tage, steht der Satz nur am ersten.
+        assertEquals(mapOf(mo to satz), konfliktTexte(listOf(mo, di), mapOf(mo to band(mo, satz), di to band(di, satz))))
+        // Zwei verschiedene Konflikte an einem Tag stehen beide da; ohne Konflikt gibt es keinen Eintrag.
+        assertEquals(mapOf(mo to "A B"), konfliktTexte(listOf(mo), mapOf(mo to band(mo, "A", "B"))))
+        assertTrue(konfliktTexte(listOf(mo), mapOf(mo to band(mo))).isEmpty())
     }
 }

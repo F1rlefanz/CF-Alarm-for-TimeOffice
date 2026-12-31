@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
@@ -134,7 +135,10 @@ internal fun tagesbandKopf(tag: WeckerTag, code: String?, config: ShiftConfig?):
     fun typVon(name: String): ShiftDefinition? = config?.findDefinitionFor(reinerSchichtname(name))
     fun typName(name: String): String = typVon(name)?.name ?: reinerSchichtname(name)
 
-    val dienste = tag.schichten.map { typName(it.name) }.distinct()
+    // Ein EIGENER Wecker ist kein Dienst des Tages: `WeckerTag.schichten` fuehrt auch seinen Typ (mit „(Manuell)“,
+    // wenn kein Dienst desselben Namens am Tag steht) - er faellt nicht aus und gibt dem Tag keinen Namen.
+    val dienstSchichten = tag.schichten.filterNot { it.name.endsWith(MANUELLER_ALARM_SUFFIX) }
+    val dienste = dienstSchichten.map { typName(it.name) }.distinct()
     val ohneEintragTyp = tag.eintraege.filterIsInstance<WeckerEintrag.Wecker>()
         .firstOrNull { AlarmUseCase.istOhneEintragWecker(it.alarm) }
         ?.let { typName(it.alarm.shiftName) }
@@ -146,7 +150,7 @@ internal fun tagesbandKopf(tag: WeckerTag, code: String?, config: ShiftConfig?):
             else "Dienst fällt aus (${dienste.joinToString(" · ")}) – wie ohne Eintrag"
         )
         dienste.isNotEmpty() -> TagesbandKopf(
-            chipCode, tag.schichten.firstNotNullOfOrNull { typVon(it.name) }?.kategorie, dienste.joinToString(" · ")
+            chipCode, dienstSchichten.firstNotNullOfOrNull { typVon(it.name) }?.kategorie, dienste.joinToString(" · ")
         )
         ohneEintragTyp != null -> TagesbandKopf(chipCode, null, "Nichts eingetragen – verhält sich wie $ohneEintragTyp")
         else -> TagesbandKopf(chipCode, null, null)
@@ -172,9 +176,22 @@ internal fun achsenAnteile(band: Tagesband, zone: ZoneId): List<Pair<Int, Float>
 /** Die Beschreibung des Bandes fuer TalkBack - es ist ein Bild, die Ereignisse stehen im Blatt des Tages. */
 internal const val BAND_BESCHREIBUNG: String = "Tagesband von 0 bis 24 Uhr"
 
-/** Der Konflikttext unter dem Band: nur die Konflikte, die an DIESEM Tag beginnen (Prototyp `meine`). */
-internal fun konfliktText(band: Tagesband): String? =
-    band.konflikte.filter { it.beginntHier }.joinToString(" ") { it.text }.takeIf { it.isNotBlank() }
+/**
+ * PURE, TESTBAR: der Konflikttext je Tag. Der Prototyp zeigt ihn am Tag, an dem der Konflikt BEGINNT (`meine`) - dort
+ * gibt es aber jeden Tag. Die Liste laesst Tage aus (kuenftige ohne Wecker, gestern), und am Morgen nach einer
+ * Konfliktnacht steht der Beginn-Tag nicht mehr da: der Rahmen stuende ohne Satz. Darum steht der Satz am ERSTEN
+ * ANGEZEIGTEN Tag, den der Konflikt beruehrt, und genau einmal (der Text nennt Wochentage und Uhrzeiten, er ist je
+ * Konflikt eindeutig).
+ */
+internal fun konfliktTexte(tage: List<LocalDate>, baender: Map<LocalDate, Tagesband>): Map<LocalDate, String> {
+    val gezeigt = mutableSetOf<String>()
+    val ergebnis = LinkedHashMap<LocalDate, String>()
+    tage.sorted().forEach { datum ->
+        val neu = baender[datum]?.konflikte.orEmpty().map { it.text }.filter { gezeigt.add(it) }
+        if (neu.isNotEmpty()) ergebnis[datum] = neu.joinToString(" ")
+    }
+    return ergebnis
+}
 
 /**
  * Eine Karte je Tag (Prototyp `woche`): Kopf mit Code-Chip, Datum und Name, darunter das Band von 0 bis 24 Uhr mit der
@@ -182,6 +199,7 @@ internal fun konfliktText(band: Tagesband): String? =
  * bedient: je Wecker die Zeile mit „Nicht wecken“/„Doch wecken“ und die Freigabe des Tages. Antippen oeffnet das
  * Bottom-Sheet ([TagDetails]).
  *
+ * @param konflikt der Satz zum Dimm-Konflikt dieses Tages ([konfliktTexte]) oder `null`.
  * @param band `null` = kein Band: noch nicht gerechnet, oder es gilt Pause bzw. Automatik aus (dann wirkt weder Dimmer
  *   noch „Nicht stören“, und ein Band zeigte, was der Backstop verhindert).
  */
@@ -192,6 +210,7 @@ internal fun TagKarte(
     heute: LocalDate,
     kopf: TagesbandKopf,
     band: Tagesband?,
+    konflikt: String?,
     aktionen: TagesAktionen,
     onOeffnen: () -> Unit
 ) {
@@ -217,7 +236,7 @@ internal fun TagKarte(
 
             if (band != null) {
                 TagesBand(band)
-                konfliktText(band)?.let { text ->
+                konflikt?.let { text ->
                     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.warning)
                 }
                 if (band.nichtLesbar.isNotEmpty()) GedaempfterText(TagesleisteTexte.nichtLesbar(band.nichtLesbar))

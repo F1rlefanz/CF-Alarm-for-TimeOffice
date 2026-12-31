@@ -12,6 +12,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.MainTab
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.NavigationAction
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.NavigationState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.editorFormularSchluessel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.eigenerWeckerEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.imTypBereich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.naechsterGateSchritt
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.typEntwurfSchluessel
@@ -716,6 +717,118 @@ class NavigationViewModelTest {
         assertEquals(listOf<String?>(null), unbekannteZieleAmTyp(ziele, config).map { it.typId })
         // Konfiguration noch nicht gelesen: nichts verschwindet.
         assertEquals(ziele, unbekannteZieleAmTyp(ziele, null).map { it.ziel })
+    }
+
+    // ---- Regel-Editor am eigenen Wecker (Umbau Etappe 6, #297) -----------------------------------
+
+    /** Aus dem Bereich Wecker (Tab WECKER) auf die Seite des eigenen Weckers „wecker-1“. */
+    private fun aufDerSeiteDesEigenenWeckers(vm: NavigationViewModel): NavigationState.EigenerWeckerSeite {
+        vm.navigateToMainWithTab(MainTab.WECKER)
+        vm.navigateToEigenerWecker("wecker-1", MainTab.WECKER)
+        return vm.navigationState.value as NavigationState.EigenerWeckerSeite
+    }
+
+    @Test
+    fun `Editor am eigenen Wecker kehrt zu dessen Seite zurueck - samt Entwurfsschluessel, auch ueber Ort fuer Tageslicht`() {
+        val vm = newViewModel()
+        val seite = aufDerSeiteDesEigenenWeckers(vm)
+        val entwurf = checkNotNull(seite.eigenerWeckerEntwurfSchluessel())
+
+        vm.navigateToTypLichtregel(seite, ruleId = "r1")
+        val editor = vm.navigationState.value as NavigationState.HueRuleConfig
+        // Der Editor gehoert dem Wecker, nicht einem Typ.
+        assertEquals("wecker-1", editor.weckerId)
+        assertEquals(null, editor.typId)
+        assertEquals("r1", editor.ruleId)
+        assertEquals(seite, editor.zurueckZu)
+        assertEquals(entwurf, editor.eigenerWeckerEntwurfSchluessel())
+        // Ein Wecker ist kein Typ: die Typ-Liste behaelt ihren Scroll-Stand nicht, es gibt keinen Typ-Entwurf.
+        assertFalse(editor.imTypBereich())
+        assertEquals(null, editor.typEntwurfSchluessel())
+        // Beim Oeffnen des Editors bleibt der Entwurf der Seite liegen.
+        assertEquals(emptyList<String>(), verworfeneAblagen(seite, editor))
+
+        // Ausflug zum Ort: Entwurf der Seite UND Formular des Editors bleiben liegen.
+        vm.navigateToOrtFuerTageslicht(editor)
+        val ort = vm.navigationState.value
+        assertEquals(entwurf, ort.eigenerWeckerEntwurfSchluessel())
+        assertFalse(ort.imTypBereich())
+        assertEquals(emptyList<String>(), verworfeneAblagen(editor, ort))
+
+        vm.navigateBackFrom(ort)
+        assertEquals(editor, vm.navigationState.value)
+
+        // Zurueck UND Speichern fuehren auf DIESELBE Seite (gleiche sitzung): nur so findet MainScreen den Entwurf.
+        vm.navigateBackFrom(editor)
+        assertEquals(seite, vm.navigationState.value)
+        // Verworfen wird nur das Formular des Editors, nie der Entwurf der Seite.
+        assertEquals(listOf(editor.editorFormularSchluessel()), verworfeneAblagen(editor, seite))
+
+        // Erst das Verlassen der Seite raeumt den Entwurf; Zurueck landet im Bereich Wecker.
+        vm.navigateBackFrom(seite)
+        assertEquals(NavigationState.MainContent(MainTab.WECKER), vm.navigationState.value)
+        assertEquals(listOf(entwurf), verworfeneAblagen(seite, vm.navigationState.value))
+    }
+
+    @Test
+    fun `Speichern im Editor am eigenen Wecker fuehrt zu dessen Seite und holt niemanden spaet zurueck`() {
+        val vm = newViewModel()
+        val seite = aufDerSeiteDesEigenenWeckers(vm)
+        vm.navigateToTypLichtregel(seite)
+        val editor = vm.navigationState.value
+
+        vm.navigateBackNachSpeichern(editor)
+        assertEquals(seite, vm.navigationState.value)
+
+        // Ist der Nutzer inzwischen weiter, bleibt er dort - das Ergebnis eines spaeten Schreibens holt ihn nicht zurueck.
+        vm.navigateBackFrom(seite)
+        vm.navigateBackNachSpeichern(editor)
+        assertEquals(NavigationState.MainContent(MainTab.WECKER), vm.navigationState.value)
+    }
+
+    @Test
+    fun `den Editor am eigenen Wecker auf anderem Weg verlassen raeumt Formular und Entwurf`() {
+        val vm = newViewModel()
+        val seite = aufDerSeiteDesEigenenWeckers(vm)
+        vm.navigateToTypLichtregel(seite)
+        val editor = vm.navigationState.value
+        val hueTab = NavigationState.MainContent(MainTab.HUE)
+
+        assertEquals(
+            listOf(editor.editorFormularSchluessel(), seite.eigenerWeckerEntwurfSchluessel()),
+            verworfeneAblagen(editor, hueTab)
+        )
+    }
+
+    @Test
+    fun `jedes frische Oeffnen des Editors am eigenen Wecker bekommt eigene Schluessel`() {
+        val vm = newViewModel()
+        val seite = aufDerSeiteDesEigenenWeckers(vm)
+        vm.navigateToTypLichtregel(seite)
+        val ersterEditor = vm.navigationState.value.editorFormularSchluessel()
+        vm.navigateBackToMain()
+        assertEquals(seite, vm.navigationState.value)
+        vm.navigateToTypLichtregel(seite)
+        assertNotEquals(ersterEditor, vm.navigationState.value.editorFormularSchluessel())
+        // Dieselbe Seite, derselbe Entwurf - nur das Formular ist neu.
+        assertEquals(seite.eigenerWeckerEntwurfSchluessel(), vm.navigationState.value.eigenerWeckerEntwurfSchluessel())
+    }
+
+    @Test
+    fun `der Rueckweg aus dem Editor am Typ bleibt unveraendert - kein Wecker im Spiel`() {
+        val vm = newViewModel()
+        val seite = aufDerTypSeite(vm)
+        vm.navigateToTypLichtregel(seite, ruleId = "r1")
+        val editor = vm.navigationState.value as NavigationState.HueRuleConfig
+
+        assertEquals("typ-x", editor.typId)
+        assertEquals(null, editor.weckerId)
+        // Der Typ-Entwurf wird getragen, ein Wecker-Entwurf gibt es hier nicht.
+        assertEquals(seite.typEntwurfSchluessel(), editor.typEntwurfSchluessel())
+        assertEquals(null, editor.eigenerWeckerEntwurfSchluessel())
+        assertTrue(editor.imTypBereich())
+        vm.navigateBackFrom(editor)
+        assertEquals(seite, vm.navigationState.value)
     }
 
     @Test

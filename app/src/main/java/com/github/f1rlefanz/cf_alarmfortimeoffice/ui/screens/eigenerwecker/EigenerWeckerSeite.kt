@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.CompactButton
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.CompactOutlinedButton
@@ -59,6 +60,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.util.Logger
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.theme.SpacingConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerListe
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerUiState
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.HueViewModel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -123,6 +125,31 @@ internal object EigenerWeckerSeiteTexte {
         gedimmtOhneFenster =
             "Dieser Wecker hat kein eingeschaltetes Dimm-Fenster – so bewirkt „${NichtStoerenTexte.GEDIMMT_TITEL}“ nichts."
     )
+}
+
+/**
+ * Die Schreibwege der Karte „Licht (Hue)“ und des Regel-Editors fuer den eigenen Wecker [weckerId] (#297): erst ueber
+ * dessen KENNUNG schreiben (`HueViewModel.speichereRegelAmEigenenWecker`, nie ueber den Namen), DANN die Liste der
+ * Wecker neu laden ([neuLaden]). Das Laden ist tragend: die Seite rechnet „Speichern“ aus der Liste, und mit dem
+ * alten `licht` darin (`EigenerWeckerEntwurf.anwenden`) loeschte ein Tipp auf „Speichern“ die gerade angelegte
+ * Lichtregel wieder - ohne Fehlermeldung.
+ */
+internal class WeckerLichtWege(
+    private val hue: HueViewModel,
+    private val weckerId: String,
+    private val neuLaden: () -> Unit
+) {
+    /** Schalter der Zeile und der Editor-Weg „Speichern“ ([HueViewModel.speichereRegelAmEigenenWecker]). */
+    fun speichere(regel: HueSchedule) = hue.speichereRegelAmEigenenWecker(weckerId, regel, neuLaden)
+
+    /** „×“ der Zeile. */
+    fun entferne(regelId: String) = hue.entferneRegelAmEigenenWecker(weckerId, regelId, neuLaden)
+
+    /** Nach dem Speichern im Editor: erst neu laden, dann [weiter] (zurueck zur Seite). */
+    fun nachEditor(weiter: () -> Unit): () -> Unit = {
+        neuLaden()
+        weiter()
+    }
 }
 
 /** Wie ein Speichern oder Loeschen auf der Seite endete. */

@@ -38,6 +38,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.wirdAngezeigtIn
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeite
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeiteLogik
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.WeckerLichtWege
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAbschnittLogik
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAnbindung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tageslicht.OrtFuerTageslichtRoute
@@ -506,7 +507,7 @@ fun MainScreen(
                 // neue Regel wieder.
                 val hueState by hueViewModel.uiState.collectAsStateWithLifecycle()
                 val lichtQuellen by shiftViewModel.tagesleisteQuellen.collectAsStateWithLifecycle()
-                val weckerNeuLaden = { eigeneWeckerViewModel.laden() }
+                val lichtWege = WeckerLichtWege(hueViewModel, state.weckerId) { eigeneWeckerViewModel.laden() }
                 editorFormulare.SaveableStateProvider(checkNotNull(state.eigenerWeckerEntwurfSchluessel())) {
                     EigenerWeckerSeite(
                         weckerId = state.weckerId,
@@ -540,12 +541,8 @@ fun MainScreen(
                             // Ein Ziel-Abgleich gegen die Bridge gibt es fuer eigene Wecker nicht (#310).
                             unaufgeloest = emptyList(),
                             fehler = hueState.error,
-                            speichere = { regel ->
-                                hueViewModel.speichereRegelAmEigenenWecker(state.weckerId, regel, weckerNeuLaden)
-                            },
-                            entferne = { regelId ->
-                                hueViewModel.entferneRegelAmEigenenWecker(state.weckerId, regelId, weckerNeuLaden)
-                            },
+                            speichere = lichtWege::speichere,
+                            entferne = lichtWege::entferne,
                             schliesseFehler = hueViewModel::clearError,
                             frageZieleAb = {},
                             // Der Editor fuer genau diese Seite (#297, Entwurf bleibt).
@@ -749,12 +746,11 @@ fun MainScreen(
                                 zustand = eigeneWeckerState,
                                 hueViewModel = hueViewModel,
                                 onNavigateBack = { navigationViewModel.navigateBackFrom(state) },
-                                // Erst die Liste neu laden, dann zurueck: die Seite haelt sonst fuer einen
-                                // Moment das alte `licht` und ein schnelles „Speichern“ loeschte die Regel wieder.
-                                onSaveComplete = {
+                                // Erst die Liste neu laden, dann zurueck (`WeckerLichtWege`): die Seite haelt sonst
+                                // das alte `licht`, und ein schnelles „Speichern“ loeschte die Regel wieder.
+                                onSaveComplete = WeckerLichtWege(hueViewModel, herkunft.weckerId) {
                                     eigeneWeckerViewModel.laden()
-                                    navigationViewModel.navigateBackNachSpeichern(state)
-                                },
+                                }.nachEditor { navigationViewModel.navigateBackNachSpeichern(state) },
                                 onOrtAendern = { navigationViewModel.navigateToOrtFuerTageslicht(state) }
                             )
                         }

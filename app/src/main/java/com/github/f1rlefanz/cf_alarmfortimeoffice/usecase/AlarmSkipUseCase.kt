@@ -166,10 +166,15 @@ class AlarmSkipUseCase @Inject constructor(
                 } else {
                     null
                 }
+                // `ohneTermin` (#309) fuer JEDE Wecker-Art aus der fehlenden Kalender-Kennung, nicht
+                // aus einem Praefix: ein eigener Wecker hat keinen Schnappschuss, ist aber genauso
+                // ein Wecker ohne Termin. Ohne das Merkmal stellte das Weckzeit-Kriterium des Gates
+                // eine Schicht zur selben Minute stumm (AlarmUseCase.istUebersprungen).
                 alarmSkipRepository.setNextAlarmSkipped(
                     alarmId = nextAlarm.id,
                     triggerTime = nextAlarm.triggerTime,
-                    manualAlarmSnapshot = manualSnapshot
+                    manualAlarmSnapshot = manualSnapshot,
+                    ohneTermin = nextAlarm.eventId.isEmpty()
                 ).getOrThrow()
             
                 // 3. Systemalarm SOFORT löschen für direktes User-Feedback

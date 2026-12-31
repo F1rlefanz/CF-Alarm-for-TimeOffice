@@ -17,6 +17,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmSkipState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.trifftUebersprungenenWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
@@ -224,10 +225,13 @@ class AlarmUseCase @Inject constructor(
          * mit ihm zeitbasiert ab, siehe `clearExpiredSkip`) und praktisch nur bei einer Doppelung
          * im Feed erreichbar - beide Wecker meinten dann denselben Moment.
          *
-         * MANUELLE WECKER NEHMEN AM KRITERIUM (b) NICHT TEIL (`eventId.isEmpty()`). Sie sind von
-         * der Kennungsrotation gar nicht betroffen, ihre id ist stabil, und ein von Hand auf
-         * dieselbe Minute gestellter Wecker soll durch das Ueberspringen einer Schicht nicht
-         * stumm werden. Fuer sie bleibt es beim id-Vergleich.
+         * WECKER OHNE TERMIN NEHMEN AM KRITERIUM (b) NICHT TEIL, auf BEIDEN Seiten. Sie sind von
+         * der Kennungsrotation gar nicht betroffen, ihre id ist stabil. Ein von Hand auf dieselbe
+         * Minute gestellter Wecker (`eventId.isEmpty()`) soll durch das Ueberspringen einer Schicht
+         * nicht stumm werden - und umgekehrt eine Schicht nicht durch das Ueberspringen eines
+         * eigenen oder manuellen Weckers ([AlarmSkipState.uebersprungenerOhneTermin], #309: bis
+         * dahin hing das nur am Schnappschuss, den ein `eigen_`-Wecker nicht hat). Die Regel selbst
+         * steht in [trifftUebersprungenenWecker], dieselbe liest die Tagesliste.
          *
          * `null` oder ein nicht gesetztes Flag heisst NICHT uebersprungen - fail-safe, im Zweifel
          * wecken. Der Lesefehler wird von den Aufrufern zu `null` degradiert (getOrNull), bewusst
@@ -235,16 +239,15 @@ class AlarmUseCase @Inject constructor(
          */
         internal fun istUebersprungen(skipState: AlarmSkipState?, alarm: AlarmInfo): Boolean {
             if (skipState == null || !skipState.isNextAlarmSkipped) return false
-            if (skipState.skippedAlarmId == alarm.id) return true
-            // BEIDE Seiten muessen kalenderbasiert sein. Der gepruefte Alarm (`eventId`), und
-            // der UEBERSPRUNGENE: `skippedManualAlarm != null` heisst, der Nutzer hat seinen von
-            // Hand gestellten Wecker abgeschaltet. Dessen id ist stabil, er braucht (b) gar nicht -
-            // und ohne diese Bedingung wuerde er eine Schicht mit derselben Weckzeit
-            // mit-abschalten. Beide liegen auf vollen Minuten; die Kollision ist keine Exotik.
-            return alarm.eventId.isNotEmpty() &&
-                skipState.skippedManualAlarm == null &&
-                skipState.skippedAlarmTriggerTime > 0L &&
-                skipState.skippedAlarmTriggerTime == alarm.triggerTime
+            // BEIDE Seiten muessen fuer (b) kalenderbasiert sein. `uebersprungenerOhneTermin` ist
+            // das Merkmal aus #309 ODER - fuer einen Alt-Skip ohne den Schluessel - der
+            // Schnappschuss eines manuellen Weckers.
+            return trifftUebersprungenenWecker(
+                uebersprungeneId = skipState.skippedAlarmId,
+                uebersprungeneWeckzeit = skipState.skippedAlarmTriggerTime,
+                uebersprungenerOhneTermin = skipState.uebersprungenerOhneTermin,
+                alarm = alarm
+            )
         }
 
         /**

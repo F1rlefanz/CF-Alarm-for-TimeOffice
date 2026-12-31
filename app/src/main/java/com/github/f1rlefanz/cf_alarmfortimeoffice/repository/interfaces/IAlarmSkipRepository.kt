@@ -19,6 +19,21 @@ interface IAlarmSkipRepository {
         triggerTime: Long,
         manualAlarmSnapshot: String? = null
     ): Result<Unit>
+
+    /**
+     * Wie oben, zusaetzlich mit dem Merkmal [AlarmSkipState.skippedAlarmOhneTermin] (#309).
+     *
+     * `ohneTermin` hat bewusst KEINEN Default: wer diese Fassung ruft, entscheidet. Die
+     * Default-Methode delegiert an die Fassung ohne Merkmal, damit Testdoubles, die nur sie
+     * kennen, unveraendert bleiben. Das echte `AlarmSkipRepository` ueberschreibt beide.
+     */
+    suspend fun setNextAlarmSkipped(
+        alarmId: Int,
+        triggerTime: Long,
+        manualAlarmSnapshot: String?,
+        ohneTermin: Boolean
+    ): Result<Unit> = setNextAlarmSkipped(alarmId, triggerTime, manualAlarmSnapshot)
+
     suspend fun clearSkipStatus(): Result<Unit>
     suspend fun isAlarmSkipped(alarmId: Int): Result<Boolean>
     suspend fun getSkipStatus(): Result<AlarmSkipState>

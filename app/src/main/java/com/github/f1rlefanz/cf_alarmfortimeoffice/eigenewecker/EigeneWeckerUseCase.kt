@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KalenderVorausschauPrefs
+import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.ZeitkettenArmierer
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmSkipState
@@ -72,6 +73,11 @@ interface EigeneWeckerVerwaltung {
  *   auf den vorigen Stand gesetzt. Der Fehler ist in jedem Fall sichtbar.
  * - **Ein unlesbarer Bestand ist keine Bestaetigung** (`isPersistenceBlocked()`): dann bleibt der
  *   Eintrag (ausgeschaltet) stehen, statt aus der stillen Leere „nichts uebrig“ zu lesen.
+ * - **Nach jedem Vorgang werden Dimmer und „Nicht stoeren“ neu bewertet** ([nacharmieren] =
+ *   `ZeitkettenArmierer.armiere`, Dimmer vor DND, unentprellt; #293): die Fenster eines eigenen
+ *   Weckers verschieben sich mit Weckzeit, Wochentagen, Aktiv-Schalter und Dimm-Einstellung. Auch nach
+ *   einem gescheiterten Vorgang, denn auch eine Ruecknahme schreibt; ein Vorgang ohne Schreiben kostet
+ *   nur eine Neuberechnung. Der Master-Pause-Backstop sitzt in den beiden `enable()`.
  * - Die Vorgaenge laufen nacheinander ([sperre]) und `NonCancellable`: ein verlassener Bildschirm
  *   bricht keine halbe Ruecknahme ab. Die Doppeltipp-Sperre ist die des ViewModels - eine
  *   Mutex REIHT EIN, sie entprellt nicht.
@@ -91,7 +97,9 @@ class EigeneWeckerUseCase internal constructor(
     private val skipStatus: suspend () -> AlarmSkipState?,
     private val neueId: () -> String = EigenerWecker::neueId,
     private val jetzt: () -> Long = System::currentTimeMillis,
-    private val zone: () -> ZoneId = ZoneId::systemDefault
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
+    /** Dimmer und DND neu armieren (siehe Klasse); im Test ohne Wirkung, wenn nicht mitgegeben. */
+    private val nacharmieren: suspend (anlass: String) -> Unit = {}
 ) : EigeneWeckerVerwaltung {
 
     @Inject
@@ -102,7 +110,8 @@ class EigeneWeckerUseCase internal constructor(
         alarmSkipUseCase: IAlarmSkipUseCase,
         masterPausePrefs: MasterPausePrefs,
         shiftConfigRepository: IShiftConfigRepository,
-        kalenderVorausschauPrefs: KalenderVorausschauPrefs
+        kalenderVorausschauPrefs: KalenderVorausschauPrefs,
+        zeitkettenArmierer: ZeitkettenArmierer
     ) : this(
         store = store,
         abgleicher = abgleicher,
@@ -110,7 +119,8 @@ class EigeneWeckerUseCase internal constructor(
         pausiert = { masterPausePrefs.pausedNow() },
         automatikAn = { shiftConfigRepository.getCurrentShiftConfig().getOrThrow().autoAlarmEnabled },
         vorausschauTage = { kalenderVorausschauPrefs.tageNow() },
-        skipStatus = { alarmSkipUseCase.getSkipStatus().getOrNull() }
+        skipStatus = { alarmSkipUseCase.getSkipStatus().getOrNull() },
+        nacharmieren = { anlass -> zeitkettenArmierer.armiere(anlass) }
     )
 
     private val sperre = Mutex()
@@ -341,7 +351,7 @@ class EigeneWeckerUseCase internal constructor(
     private suspend fun vorgang(name: String, block: suspend () -> VorgangsErgebnis): VorgangsErgebnis =
         sperre.withLock {
             withContext(NonCancellable) {
-                try {
+                val ergebnis = try {
                     block()
                 } catch (e: CancellationException) {
                     throw e
@@ -349,6 +359,10 @@ class EigeneWeckerUseCase internal constructor(
                     Logger.e(LogTags.ALARM, "EIGENER WECKER: $name unerwartet abgebrochen", e)
                     VorgangsErgebnis.Fehler("Unerwarteter Fehler (${e.javaClass.simpleName}) – bitte die Liste prüfen.")
                 }
+                // Nach dem Schreiben, noch unter der Sperre: der naechste Vorgang sieht armierte Ketten.
+                // `armiere` faengt jede Kette selbst - ein Fehlschlag dort aendert das Ergebnis nicht.
+                nacharmieren(ARMIER_ANLASS)
+                ergebnis
             }
         }
 
@@ -361,6 +375,8 @@ class EigeneWeckerUseCase internal constructor(
 
     companion object {
         private const val MS_PRO_TAG = 24L * 60L * 60L * 1000L
+        /** Praefix der WARN-Zeile, falls eine Kette nicht nachzieht (`ZeitkettenArmierer.armiere`). */
+        private const val ARMIER_ANLASS = "EIGENER_WECKER"
 
         const val MELDUNG_PAUSE = "Hintergrunddienste sind pausiert – bitte zuerst die Master-Pause beenden"
         const val MELDUNG_AUTOMATIK =

@@ -546,6 +546,10 @@ internal class DndTypSchalter(config: ShiftConfig) {
     fun solangeGedimmt(herkunft: DimWindowResolver.SpanHerkunft): Boolean = when (herkunft) {
         is DimWindowResolver.SpanHerkunft.Schicht -> typ(herkunft.name)?.nichtStoeren?.solangeGedimmt == true
         DimWindowResolver.SpanHerkunft.OhneSchicht -> festeZeileSolangeGedimmt
+        // Eigener Wecker (#293): sein Schalter steht nicht in der Konfiguration. Bis zur
+        // Betreuer-Entscheidung in #293 folgt "Nicht stoeren" seinen Fenstern nicht (die harmlose
+        // Richtung: erreichbar statt stumm).
+        is DimWindowResolver.SpanHerkunft.EigenerWecker -> false
     }
 
     /** Hat der Typ dieser Schicht "Waehrend des Kalendereintrags" an? */

@@ -18,7 +18,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -257,12 +256,9 @@ fun WeckerTabContent(
     // Der aufgeklappte Tag als Epochentag (#290): ein LocalDate laesst sich nicht im Bundle sichern, und der Epochentag
     // ueberlebt Drehen und Dunkelmodus. Hoechstens EIN Tag ist offen, anfangs keiner.
     var offenerTag by rememberSaveable { mutableStateOf<Long?>(null) }
-    // Verschwindet der offene Tag aus der Liste (Wecker verstrichen, Sync), bleibt er nicht als Zustand liegen: er
-    // spraenge sonst wieder auf, falls er spaeter zurueckkommt.
-    LaunchedEffect(offenerTag, tage) {
-        val offen = offenerTag
-        if (offen != null && tage.none { it.datum.toEpochDay() == offen }) offenerTag = null
-    }
+    // Es gibt KEINEN Aufraeumer fuer einen Tag, der aus der Liste verschwindet: waehrend eines Abgleichs fehlt ein Tag
+    // kurz (Wecker geloescht, neu gestellt), und ein Aufraeumer schloss dann die Karte unter dem Finger - ebenso direkt
+    // nach dem Drehen, solange die Liste noch leer ist. Ein veralteter Epochentag trifft keine Karte und schadet nicht.
 
     Column(
         modifier = Modifier

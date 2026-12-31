@@ -9,7 +9,10 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.OHNE_TAGESLICHT
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.TypDimmQuelle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.DndTypSchalter
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.dndFenster
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.eigeneLichtRegeln
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
@@ -41,7 +44,8 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.DndQuelle as DndFensterQue
  *   nach Herkunft gefiltert und vereint wie `previewTimelineWithStatus`.
  * - Ruf-Abfrage: `RufbereitschaftAbfrage.istRufSpanne` und `vortagsAnker` (ab 18:00 am Vortag, #272)
  *   bis zum Ende der Spanne, ueber dieselben gefilterten Spannen wie die Kette.
- * - Licht: [licht] (mit [geltendeLichtRegeln]) um die ECHTE Weckzeit jedes Weckers, der klingelt.
+ * - Licht: [licht] (mit [geltendeLichtRegeln]) um die ECHTE Weckzeit jedes Weckers, der klingelt; bei
+ *   einem eigenen Wecker mit dessen Regeln, zugeordnet ueber die Kennung (#294, siehe [lichtUm]).
  * - Eintrag: die Schichtspannen; Weckpunkte (laut/still): der Alarm-Bestand, aktive Wecker ohne die,
  *   die `AlarmUseCase.istTagFreigegeben` beim Klingeln abweist (manuelle bleiben).
  * Der Mustertag der Typ-Seite (`tagesleiste()`) ist bewusst NICHT die Quelle.
@@ -108,7 +112,8 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.DndQuelle as DndFensterQue
  * @param vorgabeWaerme `dim_warmth`; nur der Gleichstand zweier Spannen haengt daran.
  * @param eigeneWecker die eigenen Wecker (`EigeneWeckerStore.lesen()`, #293): ihre Dimm-Fenster rechnet
  *   [TypDimmQuelle] mit, wie im Dimmer. Unlesbar = Dimmen und "Nicht stoeren" nicht lesbar, wie zur
- *   Laufzeit (der Dimmer rechnet dann gar nicht).
+ *   Laufzeit (der Dimmer rechnet dann gar nicht). Seit #294 auch fuer die Licht-Spur: unlesbar und ein
+ *   eigenes Vorkommen im Bestand = Licht nicht lesbar (sein Licht haengt an dieser Liste).
  */
 data class TagesbandEingabe(
     val typen: Quelle<ShiftConfig>,
@@ -312,10 +317,11 @@ fun baender(eingabe: TagesbandEingabe, von: Long, bis: Long): Baender {
         }
     }
 
-    if (klingeln == null || config == null || lichtQuelle == null) {
+    val eigenesLichtUnbekannt = eigeneWecker == null && klingeln.orEmpty().any { it.shiftId.startsWith(SHIFT_ID_PRAEFIX) }
+    if (klingeln == null || config == null || lichtQuelle == null || eigenesLichtUnbekannt) {
         nichtLesbar += Spur.LICHT
     } else {
-        stuecke += klingeln.flatMap { lichtUm(it, config, lichtQuelle, eingabe.tageslicht, zone) }
+        stuecke += klingeln.flatMap { lichtUm(it, config, eigeneWecker.orEmpty(), lichtQuelle, eingabe.tageslicht, zone) }
     }
 
     val imZeitraum = { t: Long -> t in von until bis }
@@ -515,7 +521,14 @@ private fun bezugVon(
 /**
  * Licht um einen Wecker, der klingelt: [licht] rechnet am Weckpunkt der Leiste, uebernommen werden nur die
  * ABSTAENDE zu ihm, auf die echte Weckzeit gesetzt. Zugeordnet wird wie im `AlarmReceiver`
- * (`findDefinitionFor(reinerSchichtname(...))`); ohne Typ laufen keine Hue-Regeln. Ein Bereich bis
+ * (`findDefinitionFor(reinerSchichtname(...))`); ohne Typ laufen keine Hue-Regeln.
+ *
+ * EIGENER WECKER (#294, wie `AlarmReceiver.hueZiel`): ein Vorkommen (`shiftId` = `eigen_<id>_...`)
+ * zeigt die Regeln DIESES Weckers, gefunden ueber seine Kennung in [eigene] - nie die eines
+ * gleichnamigen Typs, auch nicht, wenn der Wecker in der Liste fehlt (dann kein Licht). Ohne
+ * Sonnenaufgangs-Vorlauf: der Vorab-Sonnenaufgang plant nach dem Schichtnamen und kennt eigene Wecker
+ * nicht, die Laufzeit bringt eine solche Rampe erst zur Weckzeit auf den Endzustand
+ * (`HueRuleUseCase.executeRulesForEigenenWecker`) - die Leiste zeigt, was passiert. Ein Bereich bis
  * [TAGESLEISTE_MIN] heisst "kein Auto-Aus" (siehe [licht]) - dann gibt es kein "Licht aus", und der
  * Balken endet am Ende des Wecktags: 2880 ist nur der Rand der Typ-Leiste, kein Zeitpunkt, an dem
  * etwas geschieht (sonst stuende am Folgetag bis 18:00 ein erfundenes Licht).
@@ -523,14 +536,28 @@ private fun bezugVon(
 private fun lichtUm(
     wecker: AlarmInfo,
     config: ShiftConfig,
+    eigene: List<EigenerWecker>,
     quelle: LichtQuelle,
     tageslicht: TageslichtStand?,
     zone: ZoneId
 ): List<Abschnitt> {
-    val typ = config.findDefinitionFor(reinerSchichtname(wecker.shiftName)) ?: return emptyList()
+    val name: String
+    val regeln: List<HueSchedule>
+    val vorlaufMinuten: VorlaufMinuten
+    if (wecker.shiftId.startsWith(SHIFT_ID_PRAEFIX)) {
+        val eigener = eigene.firstOrNull { wecker.shiftId.startsWith("$SHIFT_ID_PRAEFIX${it.id}_") } ?: return emptyList()
+        name = eigener.name
+        regeln = eigeneLichtRegeln(eigener)
+        vorlaufMinuten = OHNE_VORLAUF
+    } else {
+        val typ = config.findDefinitionFor(reinerSchichtname(wecker.shiftName)) ?: return emptyList()
+        name = typ.name
+        regeln = quelle.regeln
+        vorlaufMinuten = quelle.vorlaufMinuten
+    }
     val ortszeit = Instant.ofEpochMilli(wecker.triggerTime).atZone(zone).toLocalDateTime()
     val eingabe = TagesleisteEingabe(
-        name = typ.name,
+        name = name,
         kategorie = ShiftKategorie.DIENST,
         weckerAn = true,
         weckzeit = ortszeit.toLocalTime(),
@@ -541,12 +568,12 @@ private fun lichtUm(
     val weckMin = weckpunktMin(eingabe.kategorie, true, eingabe.weckzeit, null) ?: return emptyList()
     val einstellungen = LichtEinstellungen(
         hueKonfiguriert = quelle.konfiguriert,
-        regeln = quelle.regeln,
+        regeln = regeln,
         tageslicht = tageslicht?.let { TageslichtAmMustertag(ortszeit.toLocalDate(), it) }
     )
     fun echt(minute: Int) = wecker.triggerTime + (minute - weckMin) * MINUTE_MS
     val endeWecktag = tagesbeginn(ortszeit.toLocalDate().plusDays(1), zone)
-    return licht(eingabe, einstellungen, quelle.vorlaufMinuten).map { b ->
+    return licht(eingabe, einstellungen, vorlaufMinuten).map { b ->
         when (b.art) {
             LichtArt.SONNENAUFGANG -> Abschnitt(Spur.LICHT, echt(b.vonMin), echt(b.bisMin), "Licht: Sonnenaufgang beginnt", null)
             LichtArt.AN -> if (b.bisMin >= TAGESLEISTE_MIN) {
@@ -557,6 +584,9 @@ private fun lichtUm(
         }
     }
 }
+
+/** Kein Sonnenaufgangs-Vorlauf - fuer eigene Wecker, deren Vorab-Rampe nicht geplant wird (siehe [lichtUm]). */
+private val OHNE_VORLAUF: VorlaufMinuten = { _, _, _, _ -> null }
 
 /** Bereiche einer Spur, die sich beruehren oder ueberlappen, zu einem; Beginn-Text vom ersten, Ende vom letzten. */
 private fun bandVereinen(bereiche: List<Abschnitt>): List<Abschnitt> {

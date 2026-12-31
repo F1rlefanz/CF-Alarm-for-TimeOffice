@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftMatch
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.TageslichtStand
 import java.time.LocalTime
@@ -60,6 +61,22 @@ interface IHueRuleUseCase {
         /** Wie bei [findApplicableRules]; beim Schlummern die ERSTE Weckzeit (Snooze-Merker). */
         weckzeit: Long? = null
     ): Result<RuleExecutionResult>
+
+    /**
+     * Fuehrt die Lichtregeln eines EIGENEN WECKERS zu seinem Vorkommen aus (#294, SPEC E12). Der
+     * Aufrufer hat [wecker] ueber seine Kennung bestimmt, nie ueber den Namen; ausgefuehrt werden nur
+     * dessen Regeln (`enabled`, Tageslicht an [weckzeit] wie bei [findApplicableRules]), nie die eines
+     * gleichnamigen Typs. Auto-Aus als Bridge-Zeitplan wie bei [executeRulesForAlarm].
+     *
+     * Default-Methode, damit Test-Doubles dieser Schnittstelle unveraendert bleiben (Festlegung des
+     * Betreuers in #294): sie scheitert und schaltet nichts - im Zweifel kein Licht, der Wecker
+     * klingelt davon unberuehrt.
+     */
+    suspend fun executeRulesForEigenenWecker(
+        wecker: EigenerWecker,
+        weckzeit: Long? = null
+    ): Result<RuleExecutionResult> =
+        Result.failure(UnsupportedOperationException("Lichtregeln eigener Wecker: nicht verbunden"))
 
     /**
      * Execute ONLY the pre-alarm sunrise ramps for a shift (rules whose sunrise is enabled

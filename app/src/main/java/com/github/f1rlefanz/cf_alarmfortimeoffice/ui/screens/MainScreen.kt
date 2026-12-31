@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.GateEinstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.GateLage
@@ -29,11 +30,14 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.editorFormularSchlu
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.einstiegNachSpaeter
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.imTypBereich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.naechsterGateSchritt
+import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.eigenerWeckerEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.typEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfeneAblagen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfenesEditorFormular
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.wirdAngezeigtIn
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeite
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.vorgangUndWarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tageslicht.OrtFuerTageslichtRoute
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.BatteryOptimizationHelper
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -44,6 +48,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.util.timing.UIConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AuthViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.CalendarViewModel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.HueViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.MainViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.NavigationViewModel
@@ -479,6 +484,30 @@ fun MainScreen(
                         onLichtregel = { regelId -> navigationViewModel.navigateToTypLichtregel(state, regelId) },
                         vorlage = state.vorlage,
                         fundCode = state.fundCode
+                    )
+                }
+            }
+
+            is NavigationState.EigenerWeckerSeite -> {
+                // Zurueck (Pfeil, System-Taste ueber den BackHandler oben, „Verwerfen“, Speichern, Loeschen)
+                // loest allein navigateBackFrom() auf - ueber navigateBackNachSpeichern, damit ein spaetes
+                // Ergebnis niemanden zurueckholt, der die Seite laengst verlassen hat. Der Entwurf-Schutz in der
+                // Seite fragt nur vorher. Der SaveableStateProvider haelt den ungespeicherten Entwurf unter der
+                // sitzung (#297 braucht ihn fuer den Ausflug in den Regel-Editor).
+                val eigeneWeckerViewModel: EigeneWeckerViewModel = hiltViewModel()
+                val eigeneWeckerState by eigeneWeckerViewModel.uiState.collectAsStateWithLifecycle()
+                editorFormulare.SaveableStateProvider(checkNotNull(state.eigenerWeckerEntwurfSchluessel())) {
+                    EigenerWeckerSeite(
+                        weckerId = state.weckerId,
+                        zustand = eigeneWeckerState,
+                        onSpeichern = { wecker ->
+                            vorgangUndWarte(eigeneWeckerViewModel.uiState) { eigeneWeckerViewModel.aendern(wecker) }
+                        },
+                        onLoeschen = { id ->
+                            vorgangUndWarte(eigeneWeckerViewModel.uiState) { eigeneWeckerViewModel.loeschen(id) }
+                        },
+                        onMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
+                        onZurueck = { navigationViewModel.navigateBackNachSpeichern(state) }
                     )
                 }
             }

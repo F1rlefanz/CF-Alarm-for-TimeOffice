@@ -46,6 +46,22 @@ sealed class NavigationState {
      */
     data class OhneEintragSeite(val returnToTab: MainTab = MainTab.SETTINGS) : NavigationState()
 
+    /**
+     * Die Seite eines eigenen Weckers (Umbau Etappe 6, #296): Name, Termin, Weckzeit, „Bildschirm dimmen“ und
+     * „Nicht stoeren“ eines Weckers OHNE Schicht, erreichbar aus der Liste im Bereich Wecker. Zurueck fuehrt
+     * dorthin zurueck ([returnToTab], Standard WECKER) - ausdruecklich in `rueckwegZiel`, nicht ueber `else`.
+     * [weckerId] ist die stabile Kennung des Weckers, nie sein Name.
+     *
+     * [sitzung] wie an der [TypSeite]: Schluessel, unter dem MainScreen den ungespeicherten Entwurf haelt
+     * ([eigenerWeckerEntwurfSchluessel]); jedes frische Oeffnen bekommt vom NavigationViewModel eine neue.
+     * Gehoert NICHT zum Typ-Bereich ([imTypBereich]): die Typ-Liste ist hier nicht im Spiel.
+     */
+    data class EigenerWeckerSeite(
+        val weckerId: String,
+        val returnToTab: MainTab = MainTab.WECKER,
+        val sitzung: Long = 0
+    ) : NavigationState()
+
     // Onboarding-Screens
     data class BatteryExemption(val returnToTab: MainTab = MainTab.HOME) : NavigationState()
     data class UnusedAppRestrictions(val returnToTab: MainTab = MainTab.HOME) : NavigationState()
@@ -123,12 +139,22 @@ fun NavigationState.typEntwurfSchluessel(): String? = when (this) {
 }
 
 /**
+ * Schluessel, unter dem MainScreen den ungespeicherten Entwurf der Seite eines eigenen Weckers ablegt (#296) -
+ * oder `null`. Bewusst NICHT in [typEntwurfSchluessel]: sonst waere die Seite ueber [imTypBereich] Teil des
+ * Typ-Bereichs.
+ */
+fun NavigationState.eigenerWeckerEntwurfSchluessel(): String? =
+    (this as? NavigationState.EigenerWeckerSeite)?.let { "eigener-wecker-${it.sitzung}" }
+
+/**
  * Alles, was der Wechsel [vorher] -> [jetzt] in der Ablage endgueltig verwaist: das Formular des
- * Regel-Editors ([verworfenesEditorFormular]) und der Entwurf der Typ-Seite.
+ * Regel-Editors ([verworfenesEditorFormular]), der Entwurf der Typ-Seite und der der Seite eines
+ * eigenen Weckers.
  */
 fun verworfeneAblagen(vorher: NavigationState?, jetzt: NavigationState): List<String> = listOfNotNull(
     verworfenesEditorFormular(vorher, jetzt),
-    vorher?.typEntwurfSchluessel()?.takeIf { it != jetzt.typEntwurfSchluessel() }
+    vorher?.typEntwurfSchluessel()?.takeIf { it != jetzt.typEntwurfSchluessel() },
+    vorher?.eigenerWeckerEntwurfSchluessel()?.takeIf { it != jetzt.eigenerWeckerEntwurfSchluessel() }
 )
 
 /**
@@ -175,6 +201,12 @@ sealed class NavigationAction {
     data class NavigateToTypLichtregel(
         val herkunft: NavigationState.TypSeite,
         val ruleId: String? = null
+    ) : NavigationAction()
+
+    /** Die Seite des eigenen Weckers [weckerId] (#296), aus der Liste im Bereich Wecker. */
+    data class NavigateToEigenerWecker(
+        val weckerId: String,
+        val fromTab: MainTab = MainTab.WECKER
     ) : NavigationAction()
 
     // Onboarding Navigation Actions

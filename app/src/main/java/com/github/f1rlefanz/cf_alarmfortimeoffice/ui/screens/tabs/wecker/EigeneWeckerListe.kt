@@ -3,6 +3,7 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -271,102 +272,8 @@ internal fun OhneSchichtFormular(
     onErstellen: () -> Unit,
     meldung: @Composable () -> Unit
 ) {
-    val context: Context = LocalContext.current
-    var datumOffen by remember { mutableStateOf(false) }
-
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(EigeneWeckerTexte.NAME, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            OutlinedTextField(
-                value = entwurf.name,
-                onValueChange = { neu -> aendere { it.copy(name = neu) } },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done)
-            )
-        }
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = entwurf.einmalig,
-                onClick = { aendere { it.copy(einmalig = true) } },
-                label = { Text(EigeneWeckerTexte.EINMALIG) }
-            )
-            FilterChip(
-                selected = !entwurf.einmalig,
-                onClick = { aendere { it.copy(einmalig = false) } },
-                label = { Text(EigeneWeckerTexte.WIEDERKEHREND) }
-            )
-        }
-
-        if (entwurf.einmalig) {
-            InhaltUndBedienung(
-                inhalt = { modifier ->
-                    Text(
-                        text = EigeneWeckerTexte.DATUM,
-                        modifier = modifier,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            ) {
-                OutlinedButton(onClick = { datumOffen = true }) {
-                    Icon(Icons.Default.DateRange, modifier = Modifier.size(16.dp), contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(kurzesDatum(entwurf.datum))
-                }
-            }
-        } else {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EigeneWeckerTexte.WOCHENTAGE.forEach { (tag, kuerzel) ->
-                    FilterChip(
-                        selected = tag in entwurf.wochentage,
-                        onClick = { aendere { it.mitTag(tag) } },
-                        label = { Text(kuerzel) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                }
-            }
-            if (!entwurf.vollstaendig) {
-                Text(
-                    EigeneWeckerTexte.WOCHENTAG_FEHLT,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        InhaltUndBedienung(
-            inhalt = { modifier ->
-                Text(
-                    text = EigeneWeckerTexte.WECKZEIT,
-                    modifier = modifier,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        ) {
-            ZeitKnopf(
-                minuten = entwurf.minuten,
-                onClick = { pickTime(context, entwurf.minuten) { neu -> aendere { it.copy(minuten = neu) } } }
-            )
-        }
-
-        SwitchRow(
-            title = ShiftDefinitionTexte.STUMMER_WECKER_TITEL,
-            description = ShiftDefinitionTexte.STUMMER_WECKER_HINWEIS,
-            checked = entwurf.stumm,
-            onCheckedChange = { neu -> aendere { it.copy(stumm = neu) } },
-            titleFontWeight = FontWeight.Normal
-        )
+        OhneSchichtFelder(entwurf, aendere)
 
         meldung()
 
@@ -390,6 +297,115 @@ internal fun OhneSchichtFormular(
             }
         }
     }
+}
+
+/**
+ * Die Felder des Weckers ohne Schicht - Name, Einmalig/Wiederkehrend, Datum bzw. Wochentage, Weckzeit und
+ * „Stummer Wecker“ - ohne Meldung und ohne „Alarm erstellen“. Eine Quelle fuer das Blatt ([OhneSchichtFormular])
+ * und die Karte „Wecker“ der Seite eines eigenen Weckers (#296): beide zeigen und aendern dieselben Felder.
+ * Die Felder stehen im Column des Aufrufers (Abstand 12 dp von dort).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ColumnScope.OhneSchichtFelder(
+    entwurf: OhneSchichtEntwurf,
+    aendere: ((OhneSchichtEntwurf) -> OhneSchichtEntwurf) -> Unit
+) {
+    val context: Context = LocalContext.current
+    var datumOffen by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(EigeneWeckerTexte.NAME, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        OutlinedTextField(
+            value = entwurf.name,
+            onValueChange = { neu -> aendere { it.copy(name = neu) } },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done)
+        )
+    }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilterChip(
+            selected = entwurf.einmalig,
+            onClick = { aendere { it.copy(einmalig = true) } },
+            label = { Text(EigeneWeckerTexte.EINMALIG) }
+        )
+        FilterChip(
+            selected = !entwurf.einmalig,
+            onClick = { aendere { it.copy(einmalig = false) } },
+            label = { Text(EigeneWeckerTexte.WIEDERKEHREND) }
+        )
+    }
+
+    if (entwurf.einmalig) {
+        InhaltUndBedienung(
+            inhalt = { modifier ->
+                Text(
+                    text = EigeneWeckerTexte.DATUM,
+                    modifier = modifier,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        ) {
+            OutlinedButton(onClick = { datumOffen = true }) {
+                Icon(Icons.Default.DateRange, modifier = Modifier.size(16.dp), contentDescription = null)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(kurzesDatum(entwurf.datum))
+            }
+        }
+    } else {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            EigeneWeckerTexte.WOCHENTAGE.forEach { (tag, kuerzel) ->
+                FilterChip(
+                    selected = tag in entwurf.wochentage,
+                    onClick = { aendere { it.mitTag(tag) } },
+                    label = { Text(kuerzel) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+            }
+        }
+        if (!entwurf.vollstaendig) {
+            Text(
+                EigeneWeckerTexte.WOCHENTAG_FEHLT,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    InhaltUndBedienung(
+        inhalt = { modifier ->
+            Text(
+                text = EigeneWeckerTexte.WECKZEIT,
+                modifier = modifier,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    ) {
+        ZeitKnopf(
+            minuten = entwurf.minuten,
+            onClick = { pickTime(context, entwurf.minuten) { neu -> aendere { it.copy(minuten = neu) } } }
+        )
+    }
+
+    SwitchRow(
+        title = ShiftDefinitionTexte.STUMMER_WECKER_TITEL,
+        description = ShiftDefinitionTexte.STUMMER_WECKER_HINWEIS,
+        checked = entwurf.stumm,
+        onCheckedChange = { neu -> aendere { it.copy(stumm = neu) } },
+        titleFontWeight = FontWeight.Normal
+    )
 
     if (datumOffen) {
         DatePickerDialog(

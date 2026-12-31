@@ -111,6 +111,15 @@ class TagAufgeklapptTest {
         assertFalse(a.keineEreignisse)
     }
 
+    @Test
+    fun `war eine Spur unlesbar, steht nicht An diesem Tag passiert nichts`() {
+        // Prueferbefund #290: ein leeres Band mit unlesbarer Quelle ist nicht „es passiert nichts“.
+        val unlesbar = band().copy(nichtLesbar = listOf(Spur.DIMMEN))
+        val a = tagAufgeklappt(tag(FreigabeArt.HAND, "Frühdienst"), unlesbar, config)
+        assertTrue(a.ereignisse!!.isEmpty())
+        assertFalse(a.keineEreignisse)
+    }
+
     // ---- Typ-Link -------------------------------------------------------------------------------------------------
 
     @Test

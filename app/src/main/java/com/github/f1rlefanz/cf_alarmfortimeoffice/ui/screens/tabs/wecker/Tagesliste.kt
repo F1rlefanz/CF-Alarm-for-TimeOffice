@@ -222,18 +222,21 @@ internal const val ZURUECKNEHMEN_ZEILE_BEIDE: String = "Zurücknehmen – nur de
  *
  * @param ereignisse die Ereignisse des Tages aus dem Band (#285); `null` = nicht gerechnet (kein Band: Quellen noch
  *   nicht gelesen, Pause, Automatik aus) - dann steht weder eine Liste noch „An diesem Tag passiert nichts.“, denn
- *   die Aussage „nichts“ waere ungeprueft.
+ *   die Aussage „nichts“ waere ungeprueft. Dasselbe gilt, wenn eine Spur des Bandes unlesbar war ([nichtLesbar]): die
+ *   Karte sagt dann „Gerade nicht lesbar: …“, und „An diesem Tag passiert nichts.“ darunter widerspraeche ihr.
  * @param zuruecknehmen die Beschriftung der Zeile oder `null`, wo es nichts zurueckzunehmen gibt. Den
  *   Kalender-Schluessel schreibt allein der Sync - an einem NUR vom Kalender freigegebenen Tag gibt es die Zeile nicht.
  * @param erklaerungen Saetze an der Zeile bzw. an ihrer Stelle (BEIDE: unter ihr, KALENDER: statt ihr).
  */
 internal data class TagAufgeklappt(
     val ereignisse: List<Ereignis>?,
+    /** Eine Spur des Bandes liess sich nicht lesen: die Liste ist dann unvollstaendig, „nichts“ waere ungeprueft. */
+    val nichtLesbar: Boolean,
     val zuruecknehmen: String?,
     val erklaerungen: List<String>,
     val typLinks: List<TypLink>
 ) {
-    val keineEreignisse: Boolean get() = ereignisse != null && ereignisse.isEmpty()
+    val keineEreignisse: Boolean get() = ereignisse != null && ereignisse.isEmpty() && !nichtLesbar
 }
 
 /**
@@ -274,7 +277,7 @@ internal fun tagAufgeklappt(tag: WeckerTag, band: Tagesband?, config: ShiftConfi
         FreigabeArt.KALENDER -> listOf(KRANK_KALENDER_KURZ, KRANK_KALENDER_ZURUECK)
         FreigabeArt.HAND, null -> emptyList()
     }
-    return TagAufgeklappt(band?.ereignisse, zuruecknehmen, erklaerungen, typLinksDesTages(tag, config))
+    return TagAufgeklappt(band?.ereignisse, band?.nichtLesbar?.isNotEmpty() == true, zuruecknehmen, erklaerungen, typLinksDesTages(tag, config))
 }
 
 /**

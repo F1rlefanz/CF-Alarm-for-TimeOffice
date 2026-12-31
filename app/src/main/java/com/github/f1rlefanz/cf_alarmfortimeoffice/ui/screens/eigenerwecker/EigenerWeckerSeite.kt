@@ -98,7 +98,8 @@ internal object EigenerWeckerSeiteTexte {
      * Typs“) waeren hier falsch.
      */
     val DIMMEN = DimmenKartenTexte(
-        anHinweis = "Die App dimmt in den Fenstern dieses Weckers.",
+        anHinweis = "Die App dimmt in den Fenstern dieses Weckers, solange er eingeschaltet ist. Hat der Tag auch einen Dienst, " +
+            "gilt nur einer von beiden: der, der zuerst weckt – ein Dienst ohne Dimm-Fenster schaltet das Dimmen dieses Tages ab.",
         ausHinweis = "Aus – kein Fenster dieses Weckers dimmt.",
         keinFenster = "Ohne Fenster dimmt dieser Wecker nicht – am Dimmen deiner Tage ändert er dann nichts."
     )

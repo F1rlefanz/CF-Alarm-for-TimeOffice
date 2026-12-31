@@ -361,4 +361,14 @@ class EigenerWeckerSeiteTest {
             haupt.contains("onShowEigenerWecker = { id -> navigationViewModel.navigateToEigenerWecker(id, state.selectedTab) }")
         )
     }
+
+    @Test
+    fun `der Hinweis am Schalter nennt die Faelle, in denen ein eigener Wecker nicht dimmt`() {
+        // Gemessen in EigenerWeckerDimmenTest: ein ausgeschalteter Wecker nimmt nicht teil, bei zwei Eintraegen
+        // am Tag gilt der, der zuerst weckt, und ein Dienst ohne Fenster schaltet das Dimmen des Tages ab.
+        val text = EigenerWeckerSeiteTexte.DIMMEN.anHinweis
+        assertTrue(text, text.contains("solange er eingeschaltet ist"))
+        assertTrue(text, text.contains("der zuerst weckt"))
+        assertTrue(text, text.contains("ein Dienst ohne Dimm-Fenster schaltet das Dimmen dieses Tages ab"))
+    }
 }

@@ -179,16 +179,18 @@ internal const val BAND_BESCHREIBUNG: String = "Tagesband von 0 bis 24 Uhr"
 /**
  * PURE, TESTBAR: der Konflikttext je Tag. Der Prototyp zeigt ihn am Tag, an dem der Konflikt BEGINNT (`meine`) - dort
  * gibt es aber jeden Tag. Die Liste laesst Tage aus (kuenftige ohne Wecker, gestern), und am Morgen nach einer
- * Konfliktnacht steht der Beginn-Tag nicht mehr da: der Rahmen stuende ohne Satz. Darum steht der Satz am ERSTEN
- * ANGEZEIGTEN Tag, den der Konflikt beruehrt, und genau einmal (der Text nennt Wochentage und Uhrzeiten, er ist je
- * Konflikt eindeutig).
+ * Konfliktnacht steht der Beginn-Tag nicht mehr da: der Rahmen stuende ohne Satz. Darum steht der Satz an dem Tag, an dem
+ * der Konflikt beginnt, UND an einem Tag, den er nur berührt, wenn der Vortag nicht in der Liste steht. Entschieden wird
+ * je Tag und nicht ueber den Text: derselbe Satz kann an zwei getrennten Tagen stehen (`tagesKonflikte` nennt weder Tag
+ * noch Uhrzeit, `nachtKonflikte` nur den Wochentag), und jeder Rahmen braucht seinen Satz.
  */
 internal fun konfliktTexte(tage: List<LocalDate>, baender: Map<LocalDate, Tagesband>): Map<LocalDate, String> {
-    val gezeigt = mutableSetOf<String>()
+    val angezeigt = tage.toSet()
     val ergebnis = LinkedHashMap<LocalDate, String>()
     tage.sorted().forEach { datum ->
-        val neu = baender[datum]?.konflikte.orEmpty().map { it.text }.filter { gezeigt.add(it) }
-        if (neu.isNotEmpty()) ergebnis[datum] = neu.joinToString(" ")
+        val vortagDa = datum.minusDays(1) in angezeigt
+        val texte = baender[datum]?.konflikte.orEmpty().filter { it.beginntHier || !vortagDa }.map { it.text }
+        if (texte.isNotEmpty()) ergebnis[datum] = texte.joinToString(" ")
     }
     return ergebnis
 }

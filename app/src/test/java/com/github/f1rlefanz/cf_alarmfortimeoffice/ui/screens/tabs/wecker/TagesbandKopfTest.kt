@@ -150,22 +150,38 @@ class TagesbandKopfTest {
         assertEquals(TagesbandKopf("–", null, null), tagesbandKopf(tage(alarme = listOf(eigener)).single(), null, config))
     }
 
-    private fun band(datum: LocalDate, vararg texte: String) = Tagesband(
-        datum, 1440, emptyList(), emptyList(), texte.map { KonfliktBereich(0, 60, it, beginntHier = false) },
+    /** Ein Band mit Konflikten; `true` = der Konflikt beginnt an diesem Tag. */
+    private fun band(datum: LocalDate, vararg konflikte: Pair<String, Boolean>) = Tagesband(
+        datum, 1440, emptyList(), emptyList(), konflikte.map { KonfliktBereich(0, 60, it.first, beginntHier = it.second) },
         emptyList(), emptyList(), false
     )
 
     @Test
-    fun `der Konfliktsatz steht am ersten angezeigten Tag, den der Konflikt beruehrt, und nur einmal`() {
-        val mo = LocalDate.of(2026, 10, 19)
-        val di = mo.plusDays(1)
+    fun `der Konfliktsatz steht am Beginn-Tag, oder am ersten angezeigten, wenn der Beginn-Tag fehlt`() {
+        val so = LocalDate.of(2026, 10, 18)
+        val mo = so.plusDays(1)
         val satz = "Dieselbe Nacht gehört zwei Tagen: So … und Mo …."
         // Der Beginn-Tag (So) steht nicht in der Liste: der Satz gehoert an den Montag, nicht ins Leere.
-        assertEquals(mapOf(mo to satz), konfliktTexte(listOf(mo, di), mapOf(mo to band(mo, satz), di to band(di))))
-        // Beruehrt der Konflikt zwei angezeigte Tage, steht der Satz nur am ersten.
-        assertEquals(mapOf(mo to satz), konfliktTexte(listOf(mo, di), mapOf(mo to band(mo, satz), di to band(di, satz))))
-        // Zwei verschiedene Konflikte an einem Tag stehen beide da; ohne Konflikt gibt es keinen Eintrag.
-        assertEquals(mapOf(mo to "A B"), konfliktTexte(listOf(mo), mapOf(mo to band(mo, "A", "B"))))
+        assertEquals(mapOf(mo to satz), konfliktTexte(listOf(mo), mapOf(mo to band(mo, satz to false))))
+        // Stehen beide Tage da, steht er nur am Beginn-Tag.
+        assertEquals(
+            mapOf(so to satz),
+            konfliktTexte(listOf(so, mo), mapOf(so to band(so, satz to true), mo to band(mo, satz to false)))
+        )
+        // Ohne Konflikt gibt es keinen Eintrag.
         assertTrue(konfliktTexte(listOf(mo), mapOf(mo to band(mo))).isEmpty())
+    }
+
+    @Test
+    fun `derselbe Satz an zwei getrennten Konflikttagen steht an beiden`() {
+        val di = LocalDate.of(2026, 10, 20)
+        val do_ = di.plusDays(2)
+        // `tagesKonflikte` nennt weder Tag noch Uhrzeit: zwei Konflikte mit demselben Wortlaut, zwei Rahmen, zwei Saetze.
+        val satz = "Zwei Einträge am selben Tag wollen verschieden dimmen: „A“ und „B“."
+        val ergebnis = konfliktTexte(
+            listOf(di, do_),
+            mapOf(di to band(di, satz to true), do_ to band(do_, satz to true))
+        )
+        assertEquals(mapOf(di to satz, do_ to satz), ergebnis)
     }
 }

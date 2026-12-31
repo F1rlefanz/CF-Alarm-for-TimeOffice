@@ -338,12 +338,16 @@ fun MainContentScreen(
                     val wirkungen = remember(definitionen, schichtFolgen) {
                         weckerWirkungen(definitionen, schichtFolgen)
                     }
+                    // Nur hier gesammelt: der Tab ist nur im Vordergrund komponiert, die Quellen werden also nur
+                    // gelesen, solange der Bereich sichtbar ist.
+                    val tagesbandQuellen by shiftViewModel.tagesbandQuellen.collectAsStateWithLifecycle()
                     WeckerTabContent(
                         shiftState = shiftState,
                         alarmState = alarmState,
                         skipState = skipState,
                         tagFreigabeState = tagFreigabeState,
                         wirkungen = wirkungen,
+                        tagesbandQuellen = tagesbandQuellen,
                         vorausschauTage = calendarState.vorausschauTage,
                         kalenderEintraege = calendarState.events,
                         snoozeMinutes = snoozeMinutes,

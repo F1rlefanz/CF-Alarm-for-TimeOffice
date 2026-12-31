@@ -720,6 +720,8 @@ fun MainScreen(
                     onShowEventList = { navigationViewModel.navigateToEventList(state.selectedTab) },
                     // Nicht zuordenbares Lampen-Ziel (#255): die Seite des Typs, der die Regel traegt.
                     onShowTypSeite = { id -> navigationViewModel.navigateToTypSeite(id, state.selectedTab) },
+                    // Die feste Zeile „Ohne Kalendereintrag“ aus dem aufgeklappten Tag (#290): derselbe Herkunfts-Tab.
+                    onShowOhneEintragSeite = { navigationViewModel.navigateToOhneEintragSeite(state.selectedTab) },
                     onShowHueSettings = { navigationViewModel.navigateToHueSettings() },
                     onShowDndSettings = { navigationViewModel.navigateToDndSettings() },
                     onShowOrtFuerTageslicht = {

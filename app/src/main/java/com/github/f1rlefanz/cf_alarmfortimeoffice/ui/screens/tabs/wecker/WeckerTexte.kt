@@ -375,12 +375,6 @@ internal const val KRANK_KALENDER_ERKLAERUNG: String =
         "nachts gilt, was unter „Ohne Kalendereintrag“ eingestellt ist. Eigene Wecker bleiben."
 
 /**
- * #142: zweiter Knopf im Bottom-Sheet eines Diensttages neben „Dienst fällt aus“ - oeffnet den
- * Zeitraum-Dialog mit diesem Tag als Beginn.
- */
-internal const val MEHRERE_TAGE_KNOPF: String = "Mehrere Tage …"
-
-/**
  * Der Satz unter der Liste (Variante A): „Nicht wecken“ steht nur am naechsten klingelnden
  * Wecker, weil es genau einen Skip-Platz gibt und `skipNextAlarm` immer den naechsten trifft.
  *
@@ -397,7 +391,7 @@ internal const val MEHRERE_TAGE_KNOPF: String = "Mehrere Tage …"
 internal const val NICHT_WECKEN_NUR_NAECHSTER: String =
     "„Nicht wecken“ gibt es für den nächsten Wecker: er klingelt nicht, und sein Weck-Licht bleibt " +
         "aus. Der Dienst bleibt – „Nicht stören“ und Dimmen richten sich weiter nach ihm. Krank " +
-        "oder frei? Tippe auf den Tag und wähle „Dienst fällt aus“."
+        "oder frei? Dafür gibt es die Karte „Dienst fällt aus“."
 
 /**
  * Statt [NICHT_WECKEN_NUR_NAECHSTER], solange ein Wecker ausgelassen ist: dann traegt der folgende
@@ -406,7 +400,7 @@ internal const val NICHT_WECKEN_NUR_NAECHSTER: String =
  */
 internal const val NUR_EIN_WECKER_AUSLASSEN: String =
     "Es lässt sich immer nur ein Wecker auslassen – „Doch wecken“ nimmt das zurück. Krank oder " +
-        "frei? Tippe auf den Tag und wähle „Dienst fällt aus“."
+        "frei? Dafür gibt es die Karte „Dienst fällt aus“."
 
 /**
  * PURE, TESTBAR: der Satz unter der Liste - nur in dem Zustand, den er beschreibt.

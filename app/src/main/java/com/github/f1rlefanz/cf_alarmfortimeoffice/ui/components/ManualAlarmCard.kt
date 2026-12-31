@@ -345,21 +345,23 @@ private fun SchichtMenue(
 ) {
     var offen by remember { mutableStateOf(false) }
 
-    InhaltUndBedienung(
-        inhalt = { modifier ->
-            Text(
-                text = "Schicht:",
-                modifier = modifier,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    ) {
-        Box {
+    val beschriftung: @Composable (Modifier) -> Unit = { modifier ->
+        Text(
+            text = "Schicht:",
+            modifier = modifier,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+    }
+    // [breit]: der Knopf fuellt die Zeile - bei „Ohne Schicht“ (langer Name), sonst quetschte `weight(1f)` die
+    // Beschriftung auf Buchstabenbreite („S-c-h-i-c-h-t:“ bei 320 dp, Emulator 31.12.2026).
+    val knopfUndMenue: @Composable (Boolean) -> Unit = { breit ->
+        val breite = if (breit) Modifier.fillMaxWidth() else Modifier
+        Box(modifier = breite) {
             // Immer bedienbar: „Ohne Schicht“ gibt es auch dann, wenn kein Typ einen Wecker hat.
             OutlinedButton(
                 onClick = { offen = true },
-                modifier = Modifier.semantics { role = Role.DropdownList }
+                modifier = breite.semantics { role = Role.DropdownList }
             ) {
                 Text(EigeneWeckerTexte.menueKnopf(ohneSchicht, gewaehlt))
             }
@@ -393,6 +395,15 @@ private fun SchichtMenue(
                 )
             }
         }
+    }
+
+    if (ohneSchicht) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            beschriftung(Modifier)
+            knopfUndMenue(true)
+        }
+    } else {
+        InhaltUndBedienung(inhalt = { modifier -> beschriftung(modifier) }) { knopfUndMenue(false) }
     }
 }
 

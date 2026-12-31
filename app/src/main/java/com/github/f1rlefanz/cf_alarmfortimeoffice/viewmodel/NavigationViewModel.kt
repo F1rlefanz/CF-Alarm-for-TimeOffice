@@ -77,8 +77,11 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
             }
 
             is NavigationAction.NavigateToTypLichtregel -> {
-                val typId = action.herkunft.definitionId
-                Logger.d(LogTags.NAVIGATION, "Typ-Seite -> Hue Rule Config (typ: $typId, rule: ${action.ruleId})")
+                val ziel = when (val seite = action.herkunft) {
+                    is NavigationState.TypSeite -> "typ: ${seite.definitionId}"
+                    is NavigationState.EigenerWeckerSeite -> "eigener Wecker: ${seite.weckerId}"
+                }
+                Logger.d(LogTags.NAVIGATION, "Seite -> Hue Rule Config ($ziel, rule: ${action.ruleId})")
                 NavigationState.HueRuleConfig(
                     zurueckZu = action.herkunft,
                     ruleId = action.ruleId,
@@ -166,8 +169,8 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
     fun navigateToEigenerWecker(weckerId: String, fromTab: MainTab = MainTab.WECKER) =
         handleNavigationAction(NavigationAction.NavigateToEigenerWecker(weckerId, fromTab))
 
-    /** Regel-Editor fuer den Typ der gerenderten Seite [herkunft] (#252) - der einzige Weg in den Editor. */
-    fun navigateToTypLichtregel(herkunft: NavigationState.TypSeite, ruleId: String? = null) =
+    /** Regel-Editor fuer die gerenderte Seite [herkunft] (#252, #297: Typ-Seite oder eigener Wecker) - der einzige Weg in den Editor. */
+    fun navigateToTypLichtregel(herkunft: NavigationState.LichtregelSeite, ruleId: String? = null) =
         handleNavigationAction(NavigationAction.NavigateToTypLichtregel(herkunft, ruleId))
 
     // Battery and OEM navigation convenience methods
@@ -251,10 +254,10 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
             Logger.d(LogTags.NAVIGATION, "-> Main (${state.returnToTab} tab, aus der Seite Eigener Wecker)")
             return NavigationState.MainContent(state.returnToTab)
         }
-        // Regel-Editor (#252): zurueck zu genau der Typ-Seite, aus der er kam (samt sitzung - nur so
-        // findet MainScreen deren Entwurf wieder).
+        // Regel-Editor (#252, #297): zurueck zu genau der Seite, aus der er kam - Typ-Seite oder Seite eines
+        // eigenen Weckers (samt sitzung - nur so findet MainScreen deren Entwurf wieder).
         if (state is NavigationState.HueRuleConfig) {
-            Logger.d(LogTags.NAVIGATION, "-> Typ-Seite (aus dem Regel-Editor)")
+            Logger.d(LogTags.NAVIGATION, "-> ${state.zurueckZu::class.simpleName} (aus dem Regel-Editor)")
             return state.zurueckZu
         }
         val returnTab = when (state) {

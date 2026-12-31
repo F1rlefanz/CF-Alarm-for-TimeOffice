@@ -40,14 +40,20 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.SimpleBackTopApp
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.EigeneWeckerTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.OhneSchichtEntwurf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.OhneSchichtFelder
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.BridgeStand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimWann
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenAbschnitt
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenEntwurf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.DimmenKartenTexte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAbschnitt
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAbschnittLogik
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAnbindung
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtEntfernenDialog
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenAbschnitt
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenEntwurf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenKartenTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.NichtStoerenTexte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.TypSeiteTexte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.Logger
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.theme.SpacingConstants
@@ -63,12 +69,17 @@ import java.time.LocalDateTime
 /*
  * Umbau Etappe 6 (#296, SPEC E6, E7, E12, 3.3; BILDSCHIRME B4s - KEIN Prototyp, wie B4e): die Seite eines
  * eigenen Weckers. Von oben: Karte „Wecker“ (Name, Einmalig/Wiederkehrend, Datum bzw. Wochentage, Weckzeit,
- * „Stummer Wecker“), „Bildschirm dimmen“, „Nicht stören“, „Löschen“. Licht folgt in #297.
+ * „Stummer Wecker“), „Bildschirm dimmen“, „Nicht stören“, „Licht (Hue)“ (#297), „Löschen“.
  *
  * DIE ABSCHNITTE SIND DIE DER TYP-SEITE, mit Parametern statt Typ-Annahmen (`DimmenAbschnitt`,
  * `NichtStoerenAbschnitt`): ein eigener Wecker hat keinen Dienst und keinen Kalendereintrag, also kein
  * „Nach dem Dienst“, keine Blocktage und keinen Schalter „Während des Kalendereintrags“. „Weitere Optionen“
  * entfaellt: das Blatt haengt am `WeitereOptionenStand` des ShiftViewModel und an der Typ-Seite.
+ *
+ * LICHT (#297) wie am Typ: die Karte `LichtAbschnitt` der Typ-Seite, mit den Regeln des GESPEICHERTEN Weckers. Die
+ * Regeln gehoeren nicht zum Entwurf: Schalter, „×“ und der Regel-Editor schreiben sofort ueber die KENNUNG des
+ * Weckers (`HueViewModel.speichereRegelAmEigenenWecker`), danach laedt `MainScreen` die Liste neu - sonst ginge
+ * „Speichern“ mit dem alten `licht` und loeschte die neue Regel wieder. Der Editor selbst ist `HueRuleConfigScreen`.
  *
  * ENTWURF STATT SOFORT-SCHREIBEN wie die Typ-Seite: `EigeneWeckerViewModel.aendern` speichert und gleicht ab,
  * je Tastendruck waere das ein Abgleich. Gespeichert wird mit „Speichern“, und die Seite wartet das Ergebnis
@@ -103,6 +114,9 @@ internal object EigenerWeckerSeiteTexte {
         ausHinweis = "Aus – kein Fenster dieses Weckers dimmt.",
         keinFenster = "Ohne Fenster dimmt dieser Wecker nicht – am Dimmen deiner Tage ändert er dann nichts."
     )
+
+    /** Derselbe Wortlaut wie die Ablehnung beim Speichern (`lichtMangel`, #294). */
+    fun hoechstzahl(anzahl: Int): String = "An einem eigenen Wecker sind höchstens $anzahl Lichtregeln möglich."
 
     val NICHT_STOEREN = NichtStoerenKartenTexte(
         gedimmtHinweis = NichtStoerenTexte.GEDIMMT_HINWEIS,
@@ -285,7 +299,10 @@ internal fun EigenerWeckerSeite(
     onSpeichern: (gespeichert: EigenerWecker, entwurf: EigenerWeckerEntwurf) -> Unit,
     onLoeschen: (weckerId: String) -> Unit,
     onMeldungGesehen: () -> Unit,
-    onZurueck: () -> Unit
+    onZurueck: () -> Unit,
+    bridge: BridgeStand,
+    licht: LichtAnbindung,
+    onZurHue: () -> Unit
 ) {
     // Ein Fehler eines frueheren Vorgangs (aus der Liste) steht nicht auf dieser Seite.
     LaunchedEffect(Unit) { onMeldungGesehen() }
@@ -298,7 +315,10 @@ internal fun EigenerWeckerSeite(
             onSpeichern = onSpeichern,
             onLoeschen = onLoeschen,
             onMeldungGesehen = onMeldungGesehen,
-            onZurueck = onZurueck
+            onZurueck = onZurueck,
+            bridge = bridge,
+            licht = licht,
+            onZurHue = onZurHue
         )
 
         else -> Scaffold(
@@ -335,7 +355,10 @@ private fun EigenerWeckerFormular(
     onSpeichern: (gespeichert: EigenerWecker, entwurf: EigenerWeckerEntwurf) -> Unit,
     onLoeschen: (weckerId: String) -> Unit,
     onMeldungGesehen: () -> Unit,
-    onZurueck: () -> Unit
+    onZurueck: () -> Unit,
+    bridge: BridgeStand,
+    licht: LichtAnbindung,
+    onZurHue: () -> Unit
 ) {
     // Der Ausgangsstand wird beim Oeffnen eingefroren (kein Schluessel auf `gespeichert`): jede Emission der
     // Liste, auch die eigene nach dem Speichern, liefert ein neues Objekt und darf den Entwurf nicht zuruecksetzen.
@@ -345,9 +368,22 @@ private fun EigenerWeckerFormular(
     var entwurf by rememberSaveable(stateSaver = EigenerWeckerEntwurf.Saver) { mutableStateOf(ausgang) }
     var rueckfrageOffen by rememberSaveable { mutableStateOf(false) }
     var loeschenOffen by rememberSaveable { mutableStateOf(false) }
+    // Die Lichtregel (id), nach deren Entfernen gerade gefragt wird; `null` = keine Rueckfrage.
+    var entfernenRegelId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Die Rueckfrage gilt dem Weg „Philips Hue“ statt Zurueck (ohne eingerichtete Bridge, wie am Typ).
+    var zurHueGewaehlt by rememberSaveable { mutableStateOf(false) }
 
     val geaendert = EigenerWeckerSeiteLogik.hatAenderungen(ausgang, entwurf)
     val zurueck: () -> Unit = { if (geaendert) rueckfrageOffen = true else onZurueck() }
+    val zurHue: () -> Unit = {
+        if (geaendert) {
+            zurHueGewaehlt = true
+            rueckfrageOffen = true
+        } else {
+            onZurHue()
+        }
+    }
+    val lichtKarte = LichtAbschnittLogik.karteEigenerWecker(gespeichert, bridge, licht.unaufgeloest)
 
     // Gate, kein Ziel: ohne Aenderungen ist er aus, und der BackHandler in MainScreen greift unveraendert.
     BackHandler(enabled = geaendert) { rueckfrageOffen = true }
@@ -399,6 +435,21 @@ private fun EigenerWeckerFormular(
                         }
                     )
                 }
+                item(key = "licht") {
+                    LichtAbschnitt(
+                        karte = lichtKarte,
+                        typName = gespeichert.name,
+                        fehler = licht.fehler,
+                        // `shiftPattern` bedeutet am eigenen Wecker nichts: der Schreiber setzt den Namen selbst.
+                        onSchalten = { regel, an -> licht.speichere(regel.copy(enabled = an)) },
+                        onOeffnen = { regel -> licht.oeffneEditor(regel.id) },
+                        onEntfernen = { regel -> entfernenRegelId = regel.id },
+                        onHinzu = { licht.oeffneEditor(null) },
+                        onZurHue = zurHue,
+                        onFehlerSchliessen = licht.schliesseFehler,
+                        hoechstzahlHinweis = EigenerWeckerSeiteTexte.hoechstzahl(LichtAbschnittLogik.HOECHSTZAHL)
+                    )
+                }
                 item(key = "loeschen") {
                     CompactOutlinedButton(
                         onClick = { loeschenOffen = true },
@@ -437,20 +488,45 @@ private fun EigenerWeckerFormular(
 
     if (rueckfrageOffen) {
         AlertDialog(
-            onDismissRequest = { rueckfrageOffen = false },
+            onDismissRequest = {
+                rueckfrageOffen = false
+                zurHueGewaehlt = false
+            },
             title = { Text(EigenerWeckerSeiteTexte.VERWERFEN_TITEL) },
             // Scrollbar: bei 320 dp mit Schrift 1,3 ist der Satz hoch.
-            text = { Text(EigenerWeckerSeiteTexte.VERWERFEN_TEXT, modifier = Modifier.verticalScroll(rememberScrollState())) },
+            text = {
+                Text(
+                    // Lichtregeln gehoeren nicht zum Entwurf: „Verwerfen“ holt ein geschaltetes Licht nicht zurueck.
+                    TypSeiteTexte.mitLichtHinweis(EigenerWeckerSeiteTexte.VERWERFEN_TEXT, gespeichert.licht.regeln.isNotEmpty()),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     rueckfrageOffen = false
                     Logger.d(LogTags.UI, "Seite Eigener Wecker: Aenderungen an ${gespeichert.id} verworfen")
-                    onZurueck()
+                    if (zurHueGewaehlt) onZurHue() else onZurueck()
+                    zurHueGewaehlt = false
                 }) { Text(EigenerWeckerSeiteTexte.VERWERFEN) }
             },
             dismissButton = {
-                TextButton(onClick = { rueckfrageOffen = false }) { Text(EigenerWeckerSeiteTexte.WEITER_BEARBEITEN) }
+                TextButton(onClick = {
+                    rueckfrageOffen = false
+                    zurHueGewaehlt = false
+                }) { Text(EigenerWeckerSeiteTexte.WEITER_BEARBEITEN) }
             }
+        )
+    }
+
+    val zuEntfernen = entfernenRegelId?.let { id -> lichtKarte.zeilen.firstOrNull { it.regel.id == id }?.regel }
+    if (zuEntfernen != null) {
+        LichtEntfernenDialog(
+            name = zuEntfernen.name,
+            onEntfernen = {
+                entfernenRegelId = null
+                licht.entferne(zuEntfernen.id)
+            },
+            onAbbrechen = { entfernenRegelId = null }
         )
     }
 

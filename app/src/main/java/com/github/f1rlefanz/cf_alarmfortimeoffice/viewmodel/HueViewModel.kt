@@ -3,6 +3,9 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerVerwaltung
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.VorgangsErgebnis
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.connection.HueBridgeConnectionManager
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.BridgeConnectionInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.DiscoveryStatus
@@ -18,6 +21,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.Unresol
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueScheduleRule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.passtAufSchicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.ITageslichtRepository
@@ -55,7 +59,14 @@ class HueViewModel @Inject constructor(
     private val hueSmartScheduler: HueSmartScheduler,
     private val alarmUseCase: IAlarmUseCase,
     /** Nur als SIGNAL fuer [verfolgeTageslichtStand]; aufgeloest wird ueber [IHueRuleUseCase.tageslichtStand]. */
-    private val tageslichtRepository: ITageslichtRepository
+    private val tageslichtRepository: ITageslichtRepository,
+    /**
+     * Wohin die Lichtregeln EIGENER WECKER geschrieben werden (#297): ueber die Kennung des Weckers, nie ueber
+     * den Namen - [IHueRuleUseCase.updateRule] ordnet ueber den Namen zu und schriebe bei einem gleichnamigen Typ
+     * dorthin. Hilt liefert immer den echten; der Standard scheitert laut ([EigeneWeckerNichtVerbunden]) und ist
+     * nur fuer Tests da, die das Licht eigener Wecker nicht beruehren.
+     */
+    private val eigeneWecker: EigeneWeckerVerwaltung = EigeneWeckerNichtVerbunden
 ) : ViewModel() {
 
     /**
@@ -554,6 +565,10 @@ class HueViewModel @Inject constructor(
      */
     fun naechsteWeckzeitFuer(shiftPattern: String): Long? =
         naechsteWeckzeitFuer(weckerFuerTageslicht.value, shiftPattern, System.currentTimeMillis())
+
+    /** Wie [naechsteWeckzeitFuer], fuer einen EIGENEN WECKER: gesucht wird ueber seine Kennung (#297), nie ueber den Namen. */
+    fun naechsteWeckzeitFuerEigenen(weckerId: String): Long? =
+        naechsteWeckzeitFuerEigenen(weckerFuerTageslicht.value, weckerId, System.currentTimeMillis())
     
     fun updateRule(rule: HueSchedule) = regelAktion(
         eintrittsLog = "Updating rule: ${rule.id}",
@@ -584,6 +599,50 @@ class HueViewModel @Inject constructor(
         ausnahmeLog = "Saving rule at shift type exception",
         nachErfolg = nachErfolg
     ) { hueRuleUseCase.updateRule(rule) }
+
+    /**
+     * „Speichern“ im Regel-Editor fuer einen EIGENEN WECKER (#297, SPEC E12): schreibt die Regel an den Wecker
+     * [weckerId] (Upsert ueber die Regel-id, mit derselben Pruefung wie am Typ) - nie ueber [IHueRuleUseCase], der
+     * ueber den Schichtnamen zuordnet. [nachErfolg] laeuft erst, wenn sie geschrieben ist (die Liste der Wecker neu
+     * laden, zur Seite zurueck); bei einem Fehlschlag bleibt der Editor offen und zeigt ihn.
+     */
+    fun speichereRegelAmEigenenWecker(weckerId: String, rule: HueSchedule, nachErfolg: () -> Unit) = regelAktion(
+        eintrittsLog = "Saving rule at eigener Wecker: ${rule.id}",
+        erfolgsLog = "Rule saved at eigener Wecker: ${rule.id}",
+        standardFehler = "Die Regel konnte nicht gespeichert werden.",
+        fehlerLog = "Saving rule at eigener Wecker failed",
+        ausnahmeLog = "Saving rule at eigener Wecker exception",
+        nachErfolg = nachErfolg
+    ) { eigeneWecker.lichtregelSpeichern(weckerId, rule).alsResult() }
+
+    /** „×“ einer Lichtregel an einem EIGENEN WECKER (#297): wie [speichereRegelAmEigenenWecker], ueber die Kennung. */
+    fun entferneRegelAmEigenenWecker(weckerId: String, regelId: String, nachErfolg: () -> Unit) = regelAktion(
+        eintrittsLog = "Deleting rule at eigener Wecker: $regelId",
+        erfolgsLog = "Rule deleted at eigener Wecker: $regelId",
+        standardFehler = "Die Regel konnte nicht gelöscht werden.",
+        fehlerLog = "Deleting rule at eigener Wecker failed",
+        ausnahmeLog = "Deleting rule at eigener Wecker exception",
+        nachErfolg = nachErfolg
+    ) { eigeneWecker.lichtregelLoeschen(weckerId, regelId).alsResult() }
+
+    /**
+     * Die Regel, die der Editor eines eigenen Weckers bearbeitet (#297). Am Typ laedt [loadRuleForEditing] sie
+     * ueber [IHueRuleUseCase.getRule] - das liest nur die Typen; die Regeln eines Weckers liegen an ihm selbst, und
+     * die Seite kennt sie aus der Liste.
+     */
+    fun bearbeiteRegel(regel: HueSchedule?) {
+        if (regel == null) {
+            Logger.w(LogTags.HUE_VIEWMODEL, "Rule for editing not found at eigener Wecker")
+            _uiState.update { it.copy(isLoading = false, error = REGEL_LADEN_FEHLGESCHLAGEN, editingRule = null) }
+        } else {
+            _uiState.update { it.copy(isLoading = false, error = null, editingRule = regel) }
+        }
+    }
+
+    private fun VorgangsErgebnis.alsResult(): Result<Unit> = when (this) {
+        is VorgangsErgebnis.Erledigt -> Result.success(Unit)
+        is VorgangsErgebnis.Fehler -> Result.failure(IllegalStateException(meldung))
+    }
 
     /**
      * Gemeinsamer Ablauf von Speichern, Aendern und Loeschen einer Regel. Im Erfolg werden die
@@ -685,6 +744,34 @@ internal fun naechsteWeckzeitFuer(alarme: List<AlarmInfo>, shiftPattern: String,
         .filter { it.isActive && it.triggerTime > jetzt }
         .filter { muster.passtAufSchicht(reinerSchichtname(it.shiftName)) }
         .minOfOrNull { it.triggerTime }
+}
+
+/**
+ * PURE: die Weckzeit des naechsten aktiven Vorkommens des eigenen Weckers [weckerId] nach [jetzt] - oder `null`
+ * (#297). Zugeordnet wird ueber die Kennung im `shiftId` des Vorkommens (`eigeneShiftId`), nie ueber den Namen: ein
+ * gleichnamiger Typ oder ein manueller Wecker traegt eine ganz andere Weckzeit. Auch ein stummer Wecker zaehlt
+ * (Lichtwecker, #251).
+ */
+internal fun naechsteWeckzeitFuerEigenen(alarme: List<AlarmInfo>, weckerId: String, jetzt: Long): Long? {
+    if (weckerId.isBlank()) return null
+    val praefix = "$SHIFT_ID_PRAEFIX${weckerId}_"
+    return alarme
+        .asSequence()
+        .filter { it.isActive && it.triggerTime > jetzt && it.shiftId.startsWith(praefix) }
+        .minOfOrNull { it.triggerTime }
+}
+
+/** Der Standard des Konstruktors: nichts verbunden, jeder Vorgang scheitert laut statt still zu „gelingen“. */
+internal object EigeneWeckerNichtVerbunden : EigeneWeckerVerwaltung {
+    private const val MELDUNG = "Eigene Wecker sind hier nicht verbunden – es wurde nichts gespeichert."
+    override suspend fun lesen(): Result<List<EigenerWecker>> =
+        Result.failure(IllegalStateException(MELDUNG))
+    override suspend fun anlegen(entwurf: EigenerWecker) =
+        VorgangsErgebnis.Fehler(MELDUNG)
+    override suspend fun aendern(wecker: EigenerWecker) =
+        VorgangsErgebnis.Fehler(MELDUNG)
+    override suspend fun aktivSetzen(id: String, aktiv: Boolean) = VorgangsErgebnis.Fehler(MELDUNG)
+    override suspend fun loeschen(id: String) = VorgangsErgebnis.Fehler(MELDUNG)
 }
 
 /**

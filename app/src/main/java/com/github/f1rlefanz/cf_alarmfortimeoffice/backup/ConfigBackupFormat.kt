@@ -264,7 +264,11 @@ object ConfigBackupFilter {
         // fuenf Zeilen darueber, nur spaeter dazugekommen und beim Nachtragen vergessen. Er
         // beschreibt genau einen Wecker DIESES Geraets; importiert wuerde "Aufheben" auf dem
         // neuen Geraet einen fremden Wecker stellen.
-        "skipped_manual_alarm"
+        "skipped_manual_alarm",
+        // Merkmal "der uebersprungene Wecker hatte keinen Termin" (#309) - derselbe Vorgang,
+        // dieselbe Schluesselgruppe, und hier gleich mitgetragen, damit nicht wieder ein
+        // Skip-Schluessel nachgetragen werden muss.
+        "skipped_alarm_ohne_termin"
     )
 
     /**

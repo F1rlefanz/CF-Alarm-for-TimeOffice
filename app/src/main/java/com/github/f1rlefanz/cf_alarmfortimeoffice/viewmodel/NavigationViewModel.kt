@@ -71,6 +71,11 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
                 NavigationState.OhneEintragSeite(action.fromTab)
             }
 
+            is NavigationAction.NavigateToEigenerWecker -> {
+                Logger.d(LogTags.NAVIGATION, "Wecker-Liste -> Seite Eigener Wecker (from ${action.fromTab}, id: ${action.weckerId})")
+                NavigationState.EigenerWeckerSeite(action.weckerId, action.fromTab, neueSitzung())
+            }
+
             is NavigationAction.NavigateToTypLichtregel -> {
                 val typId = action.herkunft.definitionId
                 Logger.d(LogTags.NAVIGATION, "Typ-Seite -> Hue Rule Config (typ: $typId, rule: ${action.ruleId})")
@@ -158,6 +163,9 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
     fun navigateToOhneEintragSeite(fromTab: MainTab = MainTab.SETTINGS) =
         handleNavigationAction(NavigationAction.NavigateToOhneEintragSeite(fromTab))
 
+    fun navigateToEigenerWecker(weckerId: String, fromTab: MainTab = MainTab.WECKER) =
+        handleNavigationAction(NavigationAction.NavigateToEigenerWecker(weckerId, fromTab))
+
     /** Regel-Editor fuer den Typ der gerenderten Seite [herkunft] (#252) - der einzige Weg in den Editor. */
     fun navigateToTypLichtregel(herkunft: NavigationState.TypSeite, ruleId: String? = null) =
         handleNavigationAction(NavigationAction.NavigateToTypLichtregel(herkunft, ruleId))
@@ -236,6 +244,12 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
         if (state is NavigationState.OhneEintragSeite) {
             Logger.d(LogTags.NAVIGATION, "-> Shift Config (${state.returnToTab} tab, aus der Ohne-Kalendereintrag-Seite)")
             return NavigationState.ShiftConfig(state.returnToTab)
+        }
+        // Die Seite eines eigenen Weckers (#296): zurueck in den Bereich, aus dem sie kam (Standard WECKER).
+        // Ausdruecklich VOR dem when unten - der else-Zweig fuehrte still auf HOME.
+        if (state is NavigationState.EigenerWeckerSeite) {
+            Logger.d(LogTags.NAVIGATION, "-> Main (${state.returnToTab} tab, aus der Seite Eigener Wecker)")
+            return NavigationState.MainContent(state.returnToTab)
         }
         // Regel-Editor (#252): zurueck zu genau der Typ-Seite, aus der er kam (samt sitzung - nur so
         // findet MainScreen deren Entwurf wieder).

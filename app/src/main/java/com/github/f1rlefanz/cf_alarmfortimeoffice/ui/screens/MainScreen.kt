@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.GateEinstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.GateLage
@@ -29,11 +30,14 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.editorFormularSchlu
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.einstiegNachSpaeter
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.imTypBereich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.naechsterGateSchritt
+import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.eigenerWeckerEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.typEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfeneAblagen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfenesEditorFormular
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.wirdAngezeigtIn
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeite
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeiteLogik
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tageslicht.OrtFuerTageslichtRoute
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.BatteryOptimizationHelper
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -44,6 +48,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.util.timing.UIConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AuthViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.CalendarViewModel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.HueViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.MainViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.NavigationViewModel
@@ -483,6 +488,46 @@ fun MainScreen(
                 }
             }
 
+            is NavigationState.EigenerWeckerSeite -> {
+                // Zurueck (Pfeil, System-Taste ueber den BackHandler oben, „Verwerfen“, Speichern, Loeschen)
+                // loest allein navigateBackFrom() auf - ueber navigateBackNachSpeichern, damit ein spaetes
+                // Ergebnis niemanden zurueckholt, der die Seite laengst verlassen hat. Der Entwurf-Schutz in der
+                // Seite fragt nur vorher. Der SaveableStateProvider haelt den ungespeicherten Entwurf unter der
+                // sitzung (#297 braucht ihn fuer den Ausflug in den Regel-Editor).
+                val eigeneWeckerViewModel: EigeneWeckerViewModel = hiltViewModel()
+                val eigeneWeckerState by eigeneWeckerViewModel.uiState.collectAsStateWithLifecycle()
+                editorFormulare.SaveableStateProvider(checkNotNull(state.eigenerWeckerEntwurfSchluessel())) {
+                    EigenerWeckerSeite(
+                        weckerId = state.weckerId,
+                        zustand = eigeneWeckerState,
+                        // Im Scope von MainScreen, nicht im Formular: beim Loeschen verlaesst das Formular die
+                        // Komposition, sobald der Wecker aus der Liste ist, und sein Scope waere schon tot.
+                        onSpeichern = { gespeichert, entwurf ->
+                            coroutineScope.launch {
+                                val ausgang = EigenerWeckerSeiteLogik.speichern(
+                                    gespeichert, entwurf, eigeneWeckerViewModel.uiState, eigeneWeckerViewModel::aendern
+                                )
+                                if (EigenerWeckerSeiteLogik.verlaesstSeite(ausgang)) {
+                                    navigationViewModel.navigateBackNachSpeichern(state)
+                                }
+                            }
+                        },
+                        onLoeschen = { id ->
+                            coroutineScope.launch {
+                                val ausgang = EigenerWeckerSeiteLogik.loeschen(
+                                    id, eigeneWeckerViewModel.uiState, eigeneWeckerViewModel::loeschen
+                                )
+                                if (EigenerWeckerSeiteLogik.verlaesstSeite(ausgang)) {
+                                    navigationViewModel.navigateBackNachSpeichern(state)
+                                }
+                            }
+                        },
+                        onMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
+                        onZurueck = { navigationViewModel.navigateBackNachSpeichern(state) }
+                    )
+                }
+            }
+
             is NavigationState.CalendarSelection -> {
                 CalendarSelectionScreen(
                     calendarViewModel = calendarViewModel,
@@ -722,6 +767,8 @@ fun MainScreen(
                     onShowTypSeite = { id -> navigationViewModel.navigateToTypSeite(id, state.selectedTab) },
                     // Die feste Zeile „Ohne Kalendereintrag“ aus dem aufgeklappten Tag (#290): derselbe Herkunfts-Tab.
                     onShowOhneEintragSeite = { navigationViewModel.navigateToOhneEintragSeite(state.selectedTab) },
+                    // Tipp auf einen eigenen Wecker in der Liste (#296): seine Seite, Zurueck in diesen Tab.
+                    onShowEigenerWecker = { id -> navigationViewModel.navigateToEigenerWecker(id, state.selectedTab) },
                     onShowHueSettings = { navigationViewModel.navigateToHueSettings() },
                     onShowDndSettings = { navigationViewModel.navigateToDndSettings() },
                     onShowOrtFuerTageslicht = {

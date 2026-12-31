@@ -478,6 +478,52 @@ class NavigationViewModelTest {
         assertEquals(NavigationState.ShiftConfig(MainTab.STATUS), vm.navigationState.value)
     }
 
+    // ---- Seite „Eigener Wecker“ (Umbau Etappe 6, #296) ------------------------------------------
+
+    @Test
+    fun `Zurueck aus der Seite Eigener Wecker fuehrt in den Bereich Wecker - nie still auf HOME`() {
+        // Ohne den ausdruecklichen Zweig in rueckwegZiel faellt der neue Zustand in den else-Zweig und
+        // landet auf HOME; der Compiler meldet das nicht. WECKER ist hier auch der Herkunfts-Tab.
+        val vm = newViewModel()
+        vm.navigateToMainWithTab(MainTab.WECKER)
+        vm.navigateToEigenerWecker("wecker-1", MainTab.WECKER)
+
+        val seite = vm.navigationState.value as NavigationState.EigenerWeckerSeite
+        assertEquals("wecker-1", seite.weckerId)
+        assertEquals(MainTab.WECKER, seite.returnToTab)
+
+        vm.navigateBackFrom(seite)
+        assertEquals(NavigationState.MainContent(MainTab.WECKER), vm.navigationState.value)
+    }
+
+    @Test
+    fun `Zurueck aus der Seite Eigener Wecker folgt dem Herkunfts-Tab und ist idempotent`() {
+        val vm = newViewModel()
+        vm.navigateToEigenerWecker("wecker-1", MainTab.STATUS)
+        val gerendert = vm.navigationState.value
+        vm.navigateBackFrom(gerendert)
+        vm.navigateBackFrom(gerendert)
+        assertEquals(NavigationState.MainContent(MainTab.STATUS), vm.navigationState.value)
+    }
+
+    @Test
+    fun `jedes Oeffnen der Seite Eigener Wecker bekommt eine eigene Sitzung`() {
+        val vm = newViewModel()
+        vm.navigateToEigenerWecker("wecker-1")
+        val erste = (vm.navigationState.value as NavigationState.EigenerWeckerSeite).sitzung
+        vm.navigateBackFrom(vm.navigationState.value)
+        vm.navigateToEigenerWecker("wecker-1")
+        val zweite = (vm.navigationState.value as NavigationState.EigenerWeckerSeite).sitzung
+        assertTrue(zweite > erste)
+    }
+
+    @Test
+    fun `die Seite Eigener Wecker gehoert nicht zum Typ-Bereich - die Typ-Liste behaelt ihren Scroll-Stand nicht`() {
+        val vm = newViewModel()
+        vm.navigateToEigenerWecker("wecker-1")
+        assertFalse(vm.navigationState.value.imTypBereich())
+    }
+
     // ---- Regel-Editor am Typ (Umbau #252) --------------------------------------------------------
 
     /** Von der Typ-Liste (Tab WECKER, nicht der Default) auf die Typ-Seite „typ-x“. */

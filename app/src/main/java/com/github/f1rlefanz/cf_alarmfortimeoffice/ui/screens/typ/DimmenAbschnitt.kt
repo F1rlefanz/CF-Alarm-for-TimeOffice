@@ -189,9 +189,47 @@ internal fun DimmenAbschnitt(
 ) {
     // Jeder Entwurf der Seite traegt den Dimm-Teil (`TypEntwurf.aus`); ohne ihn gibt es nichts zu bearbeiten.
     val dimmen = entwurf.dimmen ?: return
-    val aendereDimmen: ((DimmenEntwurf) -> DimmenEntwurf) -> Unit = { aenderung ->
-        aendere { e -> e.dimmen?.let { e.copy(dimmen = aenderung(it)) } ?: e }
+    DimmenAbschnitt(
+        dimmen = dimmen,
+        weckerAn = entwurf.weckerAn,
+        mitBlocktagen = DimmenAbschnittLogik.zeigtBlocktage(entwurf.kategorie),
+        giltOhneEintrag = giltOhneEintrag,
+        erlaubteWann = DimWann.entries,
+        texte = DimmenKartenTexte.TYP,
+        aendere = { aenderung -> aendere { e -> e.dimmen?.let { e.copy(dimmen = aenderung(it)) } ?: e } },
+        onWeitereOptionen = onWeitereOptionen
+    )
+}
+
+/**
+ * Die Texte der Karte, die davon abhaengen, WAS dimmt: ein Typ unterdrueckt ohne Fenster den ganzen Tag, ein
+ * eigener Wecker ohne Fenster aendert nichts (`TypDimmQuelle`, #293) - der Satz muss das jeweils sagen.
+ */
+internal data class DimmenKartenTexte(val anHinweis: String, val ausHinweis: String, val keinFenster: String) {
+    companion object {
+        /** Die Texte der Typ-Seite, wortgleich zu den Konstanten in [DimmenTexte]. */
+        val TYP = DimmenKartenTexte(DimmenTexte.AN_HINWEIS, DimmenTexte.AUS_HINWEIS, DimmenTexte.KEIN_FENSTER)
     }
+}
+
+/**
+ * Die Karte „Bildschirm dimmen“ auf einem [DimmenEntwurf], ohne Annahme ueber einen Typ: [erlaubteWann] sind die
+ * Chips unter „Wann“, [mitBlocktagen] die Zeile der Blocktage, [weckerAn] ob „Schon beim Wecker enden“ gilt.
+ * Alle Parameter ausser den Rueckrufen OHNE Vorgabe: eine Vorgabe machte jeden Test der Einschraenkung gruen,
+ * ohne dass der Aufrufer sie setzt. Die Typ-Seite ruft die Ueberladung mit [TypEntwurf] darueber.
+ */
+@Composable
+internal fun DimmenAbschnitt(
+    dimmen: DimmenEntwurf,
+    weckerAn: Boolean,
+    mitBlocktagen: Boolean,
+    giltOhneEintrag: Boolean,
+    erlaubteWann: List<DimWann>,
+    texte: DimmenKartenTexte,
+    aendere: ((DimmenEntwurf) -> DimmenEntwurf) -> Unit,
+    onWeitereOptionen: (() -> Unit)? = null
+) {
+    val aendereDimmen = aendere
     val zeilenRand = Modifier.padding(
         horizontal = SpacingConstants.SPACING_LARGE,
         vertical = SpacingConstants.SPACING_MEDIUM
@@ -221,7 +259,7 @@ internal fun DimmenAbschnitt(
             Column(modifier = zeilenRand) {
                 SwitchRow(
                     title = DimmenTexte.AN_TITEL,
-                    description = if (dimmen.an) DimmenTexte.AN_HINWEIS else DimmenTexte.AUS_HINWEIS,
+                    description = if (dimmen.an) texte.anHinweis else texte.ausHinweis,
                     checked = dimmen.an,
                     onCheckedChange = { neu -> aendereDimmen { it.copy(an = neu) } },
                     titleFontWeight = FontWeight.Normal
@@ -230,7 +268,7 @@ internal fun DimmenAbschnitt(
 
             if (dimmen.fenster.isEmpty()) {
                 Text(
-                    DimmenTexte.KEIN_FENSTER,
+                    texte.keinFenster,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = zeilenRand
@@ -243,8 +281,9 @@ internal fun DimmenAbschnitt(
                     nummer = index + 1,
                     fenster = fenster,
                     an = dimmen.an,
-                    weckerAn = entwurf.weckerAn,
-                    mitBlocktagen = DimmenAbschnittLogik.zeigtBlocktage(entwurf.kategorie),
+                    weckerAn = weckerAn,
+                    mitBlocktagen = mitBlocktagen,
+                    erlaubteWann = erlaubteWann,
                     giltOhneEintrag = giltOhneEintrag,
                     mitBlatt = onWeitereOptionen != null,
                     aendere = { aenderung -> aendereDimmen { DimmenAbschnittLogik.fensterAendern(it, index, aenderung) } },
@@ -261,7 +300,7 @@ internal fun DimmenAbschnitt(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = dimmen.an, role = Role.Button) {
-                        aendereDimmen { DimmenAbschnittLogik.fensterDazu(it, entwurf.weckerAn) }
+                        aendereDimmen { DimmenAbschnittLogik.fensterDazu(it, weckerAn) }
                     }
                     .alpha(if (dimmen.an) 1f else AUSGEGRAUT_ALPHA)
                     .heightIn(min = 48.dp)
@@ -316,6 +355,7 @@ private fun FensterBlock(
     an: Boolean,
     weckerAn: Boolean,
     mitBlocktagen: Boolean,
+    erlaubteWann: List<DimWann>,
     giltOhneEintrag: Boolean,
     mitBlatt: Boolean,
     aendere: ((TypDimmFenster) -> TypDimmFenster) -> Unit,
@@ -362,7 +402,7 @@ private fun FensterBlock(
 
         Text(DimmenTexte.WANN, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = blass)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DimWann.entries.forEach { wann ->
+            erlaubteWann.forEach { wann ->
                 WahlChip(text = wann.label, gewaehlt = form.wann == wann, an = an) {
                     aendere { DimmenAbschnittLogik.wannWaehlen(it, wann) }
                 }

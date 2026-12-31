@@ -325,4 +325,28 @@ class TagesbandEigeneWeckerTest {
             montagsBand.balken.filter { it.spur == Spur.NICHT_STOEREN }.map { it.vonMin to it.bisMin }
         )
     }
+
+    @Test
+    fun `am Store vorbei geschrieben gibt es kein Signal - der naechste Bestandswechsel holt es nach`() = runTest(dispatcher) {
+        // Bewusst gelassen (#317): wer den Schluessel am Store vorbei schreibt (etwa der Konfigurations-Import),
+        // loest das Signal nicht aus. Der ZWEITE Ausloeser, der Alarm-Bestand, liest dann neu - ohne ihn
+        // bliebe der alte Stand bis zum naechsten Abo stehen.
+        val w = welt(eigene = listOf(training()))
+        assertEquals(listOf(0 to 6 * 60 + 30), baender(lese(w)).getValue(dienstag).dimmen())
+
+        w.speicher.updateData { prefs ->
+            prefs.toMutablePreferences().apply {
+                this[EigeneWeckerStore.KEY] = EigeneWeckerFormat.schreibe(listOf(training(aktiv = false)))
+            }
+        }
+        advanceUntilIdle()
+        assertEquals("Ohne Signal noch der alte Stand", Quelle.Bekannt(listOf(training())), w.vm.tagesbandQuellen.value!!.eigeneWecker)
+
+        w.bestand.tryEmit(emptyList())
+        advanceUntilIdle()
+
+        val nachher = w.vm.tagesbandQuellen.value!!
+        assertEquals(Quelle.Bekannt(listOf(training(aktiv = false))), nachher.eigeneWecker)
+        assertEquals(emptyList<Pair<Int, Int>>(), baender(nachher).getValue(dienstag).dimmen())
+    }
 }

@@ -1,5 +1,6 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel
 
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
 import java.time.ZoneId
 import java.time.LocalDate
 import java.time.Instant
@@ -295,7 +296,14 @@ class ShiftViewModel @Inject constructor(
      * oben - angefasst erst beim Abo. Dagger liefert immer den vollen Konstruktor; der Default erspart
      * nur den Tests den Parameter (wie `HueRuleUseCase`) und heisst: kein Ort, keine Einschraenkung.
      */
-    private val tageslichtQuelle: dagger.Lazy<TageslichtQuelle> = dagger.Lazy { TageslichtQuelle.OHNE }
+    private val tageslichtQuelle: dagger.Lazy<TageslichtQuelle> = dagger.Lazy { TageslichtQuelle.OHNE },
+    /**
+     * #292 (aus #291, Frage 2): „Automatische Alarme“ an stellt die eigenen Wecker sofort - auch
+     * ohne vollstaendige Eventliste, sonst stuenden sie offline bis zur naechsten 6h-Wartung. Der
+     * Default [EigeneWeckerAbgleicher.KEINER] erspart den Tests, die dieses ViewModel bauen, den
+     * Parameter; Dagger liefert immer den gebundenen Abgleich. Sein Konstruktor fasst nichts an.
+     */
+    private val eigeneWeckerAbgleicher: EigeneWeckerAbgleicher = EigeneWeckerAbgleicher.KEINER
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShiftUiState())
@@ -1187,6 +1195,13 @@ class ShiftViewModel @Inject constructor(
                     }
                 return
             }
+
+            // Eigene Wecker (#292) haengen an keinem Termin: sie werden hier abgeglichen, VOR den
+            // Abbruechen fuer eine leere oder unvollstaendige Eventliste - sonst stuenden sie nach
+            // „Automatische Alarme“ an offline bis zur naechsten 6h-Wartung nicht. Ist die Liste
+            // vollstaendig, gleicht `syncAlarms()` unten noch einmal ab; das ist idempotent. Der
+            // Abgleich wirft nie (ausser `CancellationException`) und protokolliert sich selbst.
+            eigeneWeckerAbgleicher.abgleichen("Automatik an")
 
             // Events aus dem CalendarStateHolder - aber NUR, wenn sie nachweislich der vollstaendige
             // Bestand sind (dort liegt oft das Lazy-Praefix). Hergang: kalender-datenfluss.md.

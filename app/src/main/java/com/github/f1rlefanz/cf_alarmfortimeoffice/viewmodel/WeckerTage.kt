@@ -8,6 +8,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.trifftUebersprungenenWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
 import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.LichtQuelle
@@ -184,7 +185,13 @@ data class SchichtWirkung(
 data class SkipLage(
     val aktiv: Boolean,
     val alarmId: Int?,
-    val weckzeitpunkt: Long?
+    val weckzeitpunkt: Long?,
+    /**
+     * Der uebersprungene Wecker hatte keinen Termin (`AlarmSkipState.uebersprungenerOhneTermin`,
+     * #309). Dann trifft der Weckzeitpunkt keinen Kalender-Wecker derselben Minute: Gate und
+     * Backstop stellen ihn, also zeigt ihn die Liste auch als „Weckt“.
+     */
+    val ohneTermin: Boolean = false
 ) {
     /**
      * Belegt der Skip noch den einen Skip-Platz? Ja, solange sein Weckzeitpunkt aussteht - und
@@ -266,11 +273,13 @@ internal fun baueWeckerTage(
     val skipZeit = skip.weckzeitpunkt?.takeIf { skip.aktiv && it > jetzt }
 
     // Der uebersprungene Eintrag ist normalerweise geloescht; liegt er doch noch da (id) oder kam
-    // er unter neuer Kennung zurueck (gleicher Weckzeitpunkt - derselbe Anker wie Gate und
-    // Backstop), darf er nicht zusaetzlich als „Weckt“ erscheinen.
+    // er unter neuer Kennung zurueck (gleicher Weckzeitpunkt), darf er nicht zusaetzlich als
+    // „Weckt“ erscheinen. DIESELBE Regel wie Gate und Backstop (trifftUebersprungenenWecker): der
+    // Weckzeitpunkt trifft nur Wecker MIT Termin, und nur, wenn auch der uebersprungene einen
+    // hatte (#309). Sonst zeigte die Liste eine klingelnde Schicht als „weckt diesmal nicht“.
     val anstehend = alarme.filter { alarm ->
         alarm.triggerTime > jetzt &&
-            !(skip.aktiv && (alarm.id == skip.alarmId || alarm.triggerTime == skipZeit))
+            !(skip.aktiv && trifftUebersprungenenWecker(skip.alarmId, skipZeit, skip.ohneTermin, alarm))
     }
     val naechster = AlarmSkipUseCase.naechsterKlingelnderWecker(anstehend, jetzt)
     val freiAbHeute = freigaben.alle.filterTo(HashSet()) { !it.isBefore(heute) }

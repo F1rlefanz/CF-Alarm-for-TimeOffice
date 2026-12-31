@@ -248,6 +248,36 @@ class WeckerTageTest {
     }
 
     @Test
+    fun `Skip auf einen Wecker ohne Termin - die Schicht zur selben Minute bleibt Weckt`() {
+        // #309: „Nicht wecken“ auf einem eigenen Wecker (eventId leer). Gate und Backstop stellen
+        // die Schicht derselben Minute (AlarmSkipOhneTerminTest), also darf die Liste sie nicht
+        // als „weckt diesmal nicht“ verschlucken. Die Zeile dafuer gehoert dem eigenen Wecker.
+        val zeit = "2026-10-15T05:00"
+        val liste = tage(
+            listOf(alarm(99, zeit)),
+            skip = SkipLage(aktiv = true, alarmId = 1, weckzeitpunkt = ms(zeit), ohneTermin = true)
+        )
+        val eintraege = liste.single().eintraege
+        val schicht = eintraege.filterIsInstance<WeckerEintrag.Wecker>().single()
+        assertEquals(99, schicht.alarm.id)
+        assertEquals(1, eintraege.count { it is WeckerEintrag.Uebersprungen })
+    }
+
+    @Test
+    fun `ein manueller Wecker zur Minute eines uebersprungenen Kalender-Weckers bleibt Weckt`() {
+        // Dieselbe Regel wie das Gate (trifftUebersprungenenWecker): das Weckzeit-Kriterium gilt
+        // nur fuer Wecker MIT Termin. Der manuelle klingelt, also zeigt die Liste ihn auch so.
+        val zeit = "2026-10-15T05:00"
+        val liste = tage(
+            listOf(alarm(99, zeit, manuell = true)),
+            skip = SkipLage(aktiv = true, alarmId = 1, weckzeitpunkt = ms(zeit))
+        )
+        val eintraege = liste.single().eintraege
+        assertEquals(99, eintraege.filterIsInstance<WeckerEintrag.Wecker>().single().alarm.id)
+        assertEquals(1, eintraege.count { it is WeckerEintrag.Uebersprungen })
+    }
+
+    @Test
     fun `abgelaufener Skip erscheint nicht`() {
         val liste = tage(skip = SkipLage(aktiv = true, alarmId = 1, weckzeitpunkt = ms("2026-10-14T05:00")))
         assertTrue(liste.isEmpty())

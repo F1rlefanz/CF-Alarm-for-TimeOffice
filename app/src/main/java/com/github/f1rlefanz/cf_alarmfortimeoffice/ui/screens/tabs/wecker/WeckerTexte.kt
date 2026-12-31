@@ -150,7 +150,8 @@ internal enum class EtikettTon {
 internal fun AlarmSkipUiState.alsSkipLage(): SkipLage = SkipLage(
     aktiv = isNextAlarmSkipped,
     alarmId = skippedAlarmId,
-    weckzeitpunkt = skippedAlarmTriggerTime
+    weckzeitpunkt = skippedAlarmTriggerTime,
+    ohneTermin = skippedAlarmOhneTermin
 )
 
 /**

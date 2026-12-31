@@ -102,7 +102,13 @@ data class AlarmSkipUiState(
      * Oberflaeche zeigt danach keinen Skip mehr - und keinen Wecker. Wird beim naechsten
      * „Nicht wecken“ bzw. „Doch wecken“ wieder geleert.
      */
-    val restoreNotice: String? = null
+    val restoreNotice: String? = null,
+    /**
+     * Der uebersprungene Wecker hatte keinen Termin (`AlarmSkipState.uebersprungenerOhneTermin`,
+     * #309), `false` ohne aktiven Skip. Die Tagesliste markiert dann keinen Kalender-Wecker
+     * derselben Minute als „weckt diesmal nicht“ - Gate und Backstop stellen ihn ja.
+     */
+    val skippedAlarmOhneTermin: Boolean = false
 )
 
 /**
@@ -385,12 +391,20 @@ class AlarmViewModel @Inject constructor(
      * und `skipStatusFlow` endet nach fuenf vergeblichen Leseversuchen bewusst endgueltig
      * (Begruendung in `AlarmSkipRepository`).
      */
-    private fun applySkipState(isNextAlarmSkipped: Boolean, skippedAlarmId: Int?, skippedAlarmTriggerTime: Long?) {
+    // `ohneTermin` bewusst OHNE Default: ein vergessenes Argument liefe still als „hatte einen
+    // Termin“ durch, und die Liste zeigte eine klingelnde Schicht als „weckt diesmal nicht“.
+    private fun applySkipState(
+        isNextAlarmSkipped: Boolean,
+        skippedAlarmId: Int?,
+        skippedAlarmTriggerTime: Long?,
+        ohneTermin: Boolean
+    ) {
         _skipState.value = _skipState.value.copy(
             isNextAlarmSkipped = isNextAlarmSkipped,
             skippedAlarmId = skippedAlarmId,
             // 0 ist im Speicher "unbekannt" - fuer die Anzeige dasselbe wie kein Wert.
             skippedAlarmTriggerTime = skippedAlarmTriggerTime?.takeIf { isNextAlarmSkipped && it > 0L },
+            skippedAlarmOhneTermin = isNextAlarmSkipped && ohneTermin,
             isLoading = false
         )
         // "Naechster Alarm" haengt auch am Skip-Zustand: bleibt der uebersprungene Eintrag
@@ -429,7 +443,9 @@ class AlarmViewModel @Inject constructor(
                             applySkipState(
                                 skipState.isNextAlarmSkipped,
                                 skipState.skippedAlarmId,
-                                skipState.skippedAlarmTriggerTime
+                                skipState.skippedAlarmTriggerTime,
+                                // Dieselbe Ableitung wie das Gate (Merkmal ODER Alt-Schnappschuss).
+                                ohneTermin = skipState.uebersprungenerOhneTermin
                             )
                         }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -840,7 +856,18 @@ class AlarmViewModel @Inject constructor(
                         applySkipState(
                             isNextAlarmSkipped = true,
                             skippedAlarmId = result.alarmId,
-                            skippedAlarmTriggerTime = ziel
+                            skippedAlarmTriggerTime = ziel,
+                            // #309: `AlarmSkipResult` traegt das Merkmal nicht. Diese Uebernahme
+                            // laeuft oft NACH der Flow-Emission, und danach emittiert nichts mehr -
+                            // ein pauschales `false` bliebe also stehen. Deshalb aus dem Wecker
+                            // abgeleitet, der vor dem Aufruf angezeigt war: dieselbe Grundmenge wie
+                            // die Auswahl im UseCase, gefunden ueber die BESTAETIGTE id statt einer
+                            // neuen Auswahl. Nicht gefunden heisst `false`: im Zweifel zeigt die
+                            // Liste einen Wecker zu viel als „weckt diesmal nicht“, nie einen stumm
+                            // bleibenden als „Weckt“.
+                            ohneTermin = angezeigt.activeAlarms
+                                .firstOrNull { it.id == result.alarmId }
+                                ?.eventId?.isEmpty() ?: false
                         )
                     }
                     .onFailure { error ->
@@ -1066,7 +1093,12 @@ class AlarmViewModel @Inject constructor(
                         // die naechste Emission zu warten. Ist der Flow geendet, zeigte die
                         // Oberflaeche sonst weiter „weckt diesmal nicht“ samt „Doch wecken“ fuer ein
                         // Ueberspringen, das es nicht mehr gibt.
-                        applySkipState(isNextAlarmSkipped = false, skippedAlarmId = null, skippedAlarmTriggerTime = null)
+                        applySkipState(
+                            isNextAlarmSkipped = false,
+                            skippedAlarmId = null,
+                            skippedAlarmTriggerTime = null,
+                            ohneTermin = false
+                        )
                         // Erst der manuelle Zweig (braucht das bereits geloeschte Flag, sonst weist
                         // der Skip-Backstop in scheduleSystemAlarm() das Re-Arming ab), dann der
                         // kalenderbasierte Wiederaufbau des Aufrufers.

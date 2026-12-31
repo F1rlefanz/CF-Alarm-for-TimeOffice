@@ -11,6 +11,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.DndTypSchalter
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.dndFenster
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
@@ -105,6 +106,9 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.dnd.DndQuelle as DndFensterQue
  *   auch nach dem Klingeln, wie im Dimmer.
  * @param tageslicht der Tageslicht-Stand; `null` = kein Ort (voller Nachlauf, jede Lichtregel zaehlt).
  * @param vorgabeWaerme `dim_warmth`; nur der Gleichstand zweier Spannen haengt daran.
+ * @param eigeneWecker die eigenen Wecker (`EigeneWeckerStore.lesen()`, #293): ihre Dimm-Fenster rechnet
+ *   [TypDimmQuelle] mit, wie im Dimmer. Unlesbar = Dimmen und "Nicht stoeren" nicht lesbar, wie zur
+ *   Laufzeit (der Dimmer rechnet dann gar nicht).
  */
 data class TagesbandEingabe(
     val typen: Quelle<ShiftConfig>,
@@ -115,7 +119,8 @@ data class TagesbandEingabe(
     val freieTage: Set<LocalDate> = emptySet(),
     val geklingelteWeckzeiten: List<Long> = emptyList(),
     val tageslicht: TageslichtStand? = null,
-    val vorgabeWaerme: Int = DimOverlayPrefs.DEFAULT_WARMTH
+    val vorgabeWaerme: Int = DimOverlayPrefs.DEFAULT_WARMTH,
+    val eigeneWecker: Quelle<List<EigenerWecker>> = Quelle.Bekannt(emptyList())
 )
 
 /** Ein Balken mit echten Grenzen ([von] einschliesslich, [bis] ausschliesslich, Epoch-Millis). */
@@ -208,6 +213,7 @@ fun baender(eingabe: TagesbandEingabe, von: Long, bis: Long): Baender {
     val spannen = (eingabe.spannen as? Quelle.Bekannt)?.wert
         ?.let { FreieTageStore.filtereSpannen(it, eingabe.freieTage, zone) }
     val aktiveWecker = (eingabe.wecker as? Quelle.Bekannt)?.wert?.filter { it.isActive }
+    val eigeneWecker = (eingabe.eigeneWecker as? Quelle.Bekannt)?.wert
     val lichtQuelle = (eingabe.licht as? Quelle.Bekannt)?.wert
 
     val nichtLesbar = mutableSetOf<Spur>()
@@ -228,18 +234,24 @@ fun baender(eingabe: TagesbandEingabe, von: Long, bis: Long): Baender {
         stuecke += bandVereinen(rufAbfragen(spannen, config, zone))
     }
 
-    if (config == null || spannen == null) {
+    if (config == null || spannen == null || eigeneWecker == null) {
         nichtLesbar += Spur.DIMMEN
         nichtLesbar += Spur.NICHT_STOEREN
     } else {
-        val quelle = TypDimmQuelle(config, eingabe.vorgabeWaerme)
-        val schalter = DndTypSchalter(config)
+        val quelle = TypDimmQuelle(config, eingabe.vorgabeWaerme, eigeneWecker)
+        val schalter = DndTypSchalter(config, eigeneWecker)
         val slots = spannen.map { DimWindowResolver.AlarmSlot(it.alarmTriggerTime, it.shiftName, it.endTime) }
+        // Die Vorkommen eigener Wecker im gerechneten Zeitraum (#293) - wie im Dimmer eine eigene
+        // Eingabe an den Resolver, ihr Weckzeitpunkt steht in der Zeitleiste.
+        val eigene = quelle.eigeneEintraege(
+            Instant.ofEpochMilli(tagesbeginn(ersterTag, zone)), Instant.ofEpochMilli(tagesbeginn(letzterTag.plusDays(1), zone)), zone
+        )
         // Ohne Fenster liest der Dimmer den Bestand gar nicht - dann haengt an ihm auch nichts.
         val weckzeiten: List<Long>? = when {
             !quelle.hatWirksamesFenster -> emptyList()
             aktiveWecker == null -> null
-            else -> (spannen.map { it.alarmTriggerTime } + aktiveWecker.map { it.triggerTime } + eingabe.geklingelteWeckzeiten)
+            else -> (spannen.map { it.alarmTriggerTime } + aktiveWecker.map { it.triggerTime } + eingabe.geklingelteWeckzeiten +
+                eigene.map { it.slot.triggerTime })
                 .distinct().sorted()
         }
         val tage = generateSequence(ersterTag) { it.plusDays(1) }.takeWhile { !it.isAfter(letzterTag) }.toList()
@@ -248,17 +260,17 @@ fun baender(eingabe: TagesbandEingabe, von: Long, bis: Long): Baender {
             nichtLesbar += Spur.DIMMEN
         } else if (quelle.hatWirksamesFenster) {
             val hell: HellZeitpunkt = eingabe.tageslicht?.let { it::hellZeitpunkt } ?: OHNE_TAGESLICHT
-            val tagesSpannen = tage.flatMap { dimmSpannenJeTag(it, slots, quelle, zone, weckzeiten, true, hell) }
+            val tagesSpannen = tage.flatMap { dimmSpannenJeTag(it, slots, eigene, quelle, zone, weckzeiten, true, hell) }
             stuecke += tagesSpannen.map { t ->
-                val name = typName(t.herkunft, config)
+                val name = typName(t.herkunft, config, quelle)
                 Abschnitt(
                     Spur.DIMMEN, t.span.range.first, t.span.range.last,
                     an = "Dimmen beginnt – ${t.span.strength} % ($name)",
                     aus = "Dimmen endet ($name)" + if (t.span.range.last in lauteWeckzeiten) " – der Wecker klingelt" else ""
                 )
             }
-            konflikte += nachtKonflikte(tagesSpannen, slots, config, zone)
-            konflikte += tagesKonflikte(slots, quelle, ersterTag, tage.size, zone)
+            konflikte += nachtKonflikte(tagesSpannen, slots, eigene, config, quelle, zone)
+            konflikte += tagesKonflikte(slots, eigene, quelle, ersterTag, tage.size, zone)
         }
 
         // "Nicht stoeren": "Solange gedimmt wird" braucht die Dimm-Zeitleiste, also den Bestand.
@@ -275,7 +287,8 @@ fun baender(eingabe: TagesbandEingabe, von: Long, bis: Long): Baender {
                     ruleForFreeDay = quelle::fuerFreienTag,
                     weckzeiten = weckzeiten,
                     mitWeckzeitNachlauf = false,
-                    hellZeitpunkt = OHNE_TAGESLICHT
+                    hellZeitpunkt = OHNE_TAGESLICHT,
+                    eigene = eigene
                 ).filter { schalter.solangeGedimmt(it.herkunft) }.map { it.span }
             ).map { it.range }
         }
@@ -392,6 +405,7 @@ private fun rufAbfragen(spannen: List<ShiftSpan>, config: ShiftConfig, zone: Zon
 private fun dimmSpannenJeTag(
     datum: LocalDate,
     slots: List<DimWindowResolver.AlarmSlot>,
+    eigeneEintraege: List<DimWindowResolver.EigenerEintrag>,
     quelle: TypDimmQuelle,
     zone: ZoneId,
     weckzeiten: List<Long>,
@@ -407,7 +421,8 @@ private fun dimmSpannenJeTag(
         ruleForFreeDay = quelle::fuerFreienTag,
         weckzeiten = weckzeiten,
         mitWeckzeitNachlauf = mitWeckzeitNachlauf,
-        hellZeitpunkt = hell
+        hellZeitpunkt = hell,
+        eigene = eigeneEintraege
     )
     val eigene = lauf(1).toMutableList()
     lauf(0).forEach { eigene.remove(it) }
@@ -418,7 +433,9 @@ private fun dimmSpannenJeTag(
 private fun nachtKonflikte(
     spannen: List<TagesSpanne>,
     slots: List<DimWindowResolver.AlarmSlot>,
+    eigene: List<DimWindowResolver.EigenerEintrag>,
     config: ShiftConfig,
+    quelle: TypDimmQuelle,
     zone: ZoneId
 ): List<DimmKonflikt> {
     val sortiert = spannen.sortedWith(compareBy({ it.datum }, { it.span.range.first }))
@@ -430,13 +447,13 @@ private fun nachtKonflikte(
         val k0 = maxOf(a.span.range.first, b.span.range.first)
         val k1 = minOf(a.span.range.last, b.span.range.last)
         if (k0 >= k1) continue
-        fun wer(t: TagesSpanne) = "${wochentag(t.datum)} „${typName(t.herkunft, config)}“ (${bezugVon(t, slots, zone)})"
+        fun wer(t: TagesSpanne) = "${wochentag(t.datum)} „${typName(t.herkunft, config, quelle)}“ (${bezugVon(t, slots, eigene, zone)})"
         // Die Regel des Codes: an jeder Stelle gilt die DUNKELSTE Spanne (DimWindowResolver.activeSpan).
         val staerker = if (a.span.strength >= b.span.strength) a else b
         val regel = if (a.span.strength == b.span.strength) {
             "Beide gleich stark (${a.span.strength} %)."
         } else {
-            "Es gilt das stärkere: „${typName(staerker.herkunft, config)}“ mit ${staerker.span.strength} %."
+            "Es gilt das stärkere: „${typName(staerker.herkunft, config, quelle)}“ mit ${staerker.span.strength} %."
         }
         out += DimmKonflikt(
             k0, k1,
@@ -453,13 +470,15 @@ private fun nachtKonflikte(
  */
 private fun tagesKonflikte(
     slots: List<DimWindowResolver.AlarmSlot>,
+    eigene: List<DimWindowResolver.EigenerEintrag>,
     quelle: TypDimmQuelle,
     ersterTag: LocalDate,
     tage: Int,
     zone: ZoneId
 ): List<DimmKonflikt> {
-    val namen = quelle.regeln.filter { it.shiftPattern != DimRule.SHIFT_FREE }.associate { it.id to it.shiftPattern }
-    return DimWindowResolver.findRuleConflicts(slots, tage, ersterTag, zone, quelle::fuerSchicht).map { k ->
+    val namen = quelle.regeln.filter { it.shiftPattern != DimRule.SHIFT_FREE }.associate { it.id to it.shiftPattern } +
+        quelle.eigeneNamen
+    return DimWindowResolver.findRuleConflicts(slots, tage, ersterTag, zone, quelle::fuerSchicht, eigene).map { k ->
         val gilt = namen[k.winningRuleId] ?: k.winningRuleId
         val andere = k.shadowedRuleIds.joinToString(" und ") { "„${namen[it] ?: it}“" }
         DimmKonflikt(
@@ -471,9 +490,19 @@ private fun tagesKonflikte(
 }
 
 /** Siehe Dateikopf, DER BEZUG. Der Anker ist die Schicht des Tages, an der die Regel haengt (frueheste dieses Namens). */
-private fun bezugVon(t: TagesSpanne, slots: List<DimWindowResolver.AlarmSlot>, zone: ZoneId): String {
-    val anker = (t.herkunft as? SpanHerkunft.Schicht)?.let { h ->
-        slots.filter { it.shiftName == h.name && datumVon(it.triggerTime, zone) == t.datum }.minByOrNull { it.triggerTime }
+private fun bezugVon(
+    t: TagesSpanne,
+    slots: List<DimWindowResolver.AlarmSlot>,
+    eigene: List<DimWindowResolver.EigenerEintrag>,
+    zone: ZoneId
+): String {
+    val anker = when (val h = t.herkunft) {
+        is SpanHerkunft.Schicht ->
+            slots.filter { it.shiftName == h.name && datumVon(it.triggerTime, zone) == t.datum }.minByOrNull { it.triggerTime }
+        // Das Vorkommen des eigenen Weckers an diesem Tag (#293) - ohne Dienstende, also nie "nach dem Dienst".
+        is SpanHerkunft.EigenerWecker ->
+            eigene.filter { it.weckerId == h.id && datumVon(it.slot.triggerTime, zone) == t.datum }.minByOrNull { it.slot.triggerTime }?.slot
+        SpanHerkunft.OhneSchicht -> null
     }
     val beginn = t.span.range.first
     return when {
@@ -542,13 +571,24 @@ private fun bandVereinen(bereiche: List<Abschnitt>): List<Abschnitt> {
     return ergebnis
 }
 
-/** Typen gleich, wenn der Name gleich ist (Gross/Klein egal, wie `TypDimmQuelle.fuerSchicht`); die feste Zeile ist einer. */
-private fun typSchluessel(h: SpanHerkunft): String? = (h as? SpanHerkunft.Schicht)?.name?.lowercase()
+/**
+ * Typen gleich, wenn der Name gleich ist (Gross/Klein egal, wie `TypDimmQuelle.fuerSchicht`); die feste Zeile
+ * ist einer. Ein eigener Wecker ist "ein Typ" je Kennung (#293) - nie gleich einer Schicht.
+ */
+private fun typSchluessel(h: SpanHerkunft): String? = when (h) {
+    is SpanHerkunft.Schicht -> h.name.lowercase()
+    is SpanHerkunft.EigenerWecker -> "eigen:" + h.id
+    SpanHerkunft.OhneSchicht -> null
+}
 
-/** Der Name, den der Nutzer kennt: der des Typs (erster Treffer wie im Dimmer), an Tagen ohne Spanne die feste Zeile. */
-private fun typName(h: SpanHerkunft, config: ShiftConfig): String = when (h) {
+/**
+ * Der Name, den der Nutzer kennt: der des Typs (erster Treffer wie im Dimmer), an Tagen ohne Spanne die feste
+ * Zeile, an Tagen eines eigenen Weckers dessen Name (#293).
+ */
+private fun typName(h: SpanHerkunft, config: ShiftConfig, quelle: TypDimmQuelle): String = when (h) {
     is SpanHerkunft.Schicht -> config.definitions.firstOrNull { it.name.equals(h.name, ignoreCase = true) }?.name ?: h.name
     SpanHerkunft.OhneSchicht -> FESTE_ZEILE
+    is SpanHerkunft.EigenerWecker -> quelle.eigenerWeckerName(h.id) ?: EigenerWecker.STANDARD_NAME
 }
 
 private fun wochentag(datum: LocalDate): String = when (datum.dayOfWeek) {

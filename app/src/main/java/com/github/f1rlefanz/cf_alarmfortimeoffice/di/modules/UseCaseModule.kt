@@ -76,7 +76,7 @@ abstract class UseCaseModule {
         impl: HueRuleUseCase
     ): IHueRuleUseCase
 
-    /** #291: der eine Abgleich der eigenen Wecker (Sync, Wartung, Boot, Ende der Master-Pause). */
+    /** #291: der eine Abgleich der eigenen Wecker (Sync, Wartung, Boot, Ende der Master-Pause, „Doch wecken“). */
     @Binds
     abstract fun bindEigeneWeckerAbgleicher(
         impl: EigeneWeckerAbgleich

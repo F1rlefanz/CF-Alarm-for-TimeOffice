@@ -3,6 +3,7 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.usecase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.FeedNeueinlesenStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KalenderVorausschauPrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KrankmeldungNotifier
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.ShiftChangeNotifier
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.SyncHorizonStore
@@ -570,7 +571,10 @@ class AlarmUseCase @Inject constructor(
                 // Feature B: die allererste Befuellung (z.B. nach Neuinstallation/komplettem
                 // Zuruecksetzen) soll nicht fuer jeden neuen Alarm eine "Neue Schicht erkannt"-Flut
                 // ausloesen - siehe notifyCreated-Aufruf unten.
-                val isFirstSync = existingAlarms.isEmpty()
+                // #291: die eigenen Vorkommen zaehlen NICHT mit - der Abgleich oben stellt sie vor
+                // diesem Read, und ein Bestand aus nur ihnen ist fuer den Kalender ein erster Lauf
+                // (auch fuer ersterKrankLauf). Manuelle Wecker zaehlen weiter wie bisher.
+                val isFirstSync = existingAlarms.none { !it.shiftId.startsWith(SHIFT_ID_PRAEFIX) }
 
                 // Bis wohin reichte das Abruf-Fenster beim LETZTEN vollstaendigen Sync? Alles, was
                 // dahinter beginnt, ist erst jetzt ueberhaupt sichtbar geworden - der wandernde

@@ -23,6 +23,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
+import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.AlarmSkipRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
@@ -31,6 +32,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.service.WartungNetzNachholer
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.WartungStoerungPrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftRecognitionEngine
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpanStore
+import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.AlarmSkipResult
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.IAlarmSkipUseCase
@@ -50,6 +52,9 @@ import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.io.IOException
 import java.time.DayOfWeek
@@ -357,10 +362,14 @@ class EigeneWeckerAbgleichTest {
     }
 
     private class SpeicherDataStore : DataStore<Preferences> {
+        /** `true`: jedes Schreiben scheitert (fuer „Doch wecken“, wenn das Raeumen misslingt). */
+        var schreibenScheitert = false
         private val flow = MutableStateFlow(emptyPreferences())
         override val data: Flow<Preferences> = flow
-        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
-            transform(flow.value).also { flow.value = it }
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
+            if (schreibenScheitert) throw IOException("Schreiben abgelehnt")
+            return transform(flow.value).also { flow.value = it }
+        }
     }
 
     private fun manager(protokoll: MutableList<String>): AlarmManagerService {
@@ -422,6 +431,136 @@ class EigeneWeckerAbgleichTest {
         val delete = bestand.protokoll.indexOf("delete:${veraltet.id}")
         assertTrue("veraltet: erst cancel, dann delete: ${bestand.protokoll}", cancel in 0 until delete)
         assertTrue("der Events-Lauf hat auch den Kalender-Wecker gestellt", bestand.alarme.any { it.eventId == "f" })
+    }
+
+    // ------------------------------------------------------------------ Ablauf: Skip, „Doch wecken“, erster Lauf
+
+    /**
+     * Die ECHTE Kette: Skip-Repository auf einem Speicher-Store, `AlarmSkipUseCase`, `AlarmUseCase`
+     * und der Abgleich ueber seinen `@Inject`-Konstruktor - kein `KeinSkip`, denn dessen Fassung
+     * von `setNextAlarmSkipped` verschluckt das Merkmal „ohne Termin“ (#309). [abgleichAufrufe]
+     * zaehlt, wie oft `cancelSkip()` den Abgleich ruft.
+     */
+    private class Kette(
+        val bestand: Bestand,
+        val skipStore: SpeicherDataStore,
+        val skipRepo: AlarmSkipRepository,
+        val skip: AlarmSkipUseCase,
+        val abgleich: EigeneWeckerAbgleich,
+        val alarm: AlarmUseCase,
+        val notifier: ShiftChangeNotifier,
+        val abgleichAufrufe: MutableList<String>
+    )
+
+    private val fruehUmHalbSechs = ShiftDefinition(id = "early", name = "Frueh", keywords = listOf("F"), alarmTime = LocalTime.of(5, 30))
+    private val fruehConfig = ShiftConfig(autoAlarmEnabled = true, definitions = listOf(fruehUmHalbSechs))
+
+    /** In drei Tagen - und der eigene Wecker NUR an diesem Wochentag, damit sein Vorkommen der frueheste Wecker ist. */
+    private val schichtTag: LocalDate = LocalDate.now().plusDays(3)
+    private val eigenAmSchichtTag = EigenerWecker(id = EigenerWecker.neueId(), name = "Eigen", weckzeit = LocalTime.of(5, 30),
+        wochentage = setOf(schichtTag.dayOfWeek))
+    private val fruehDienst = CalendarEvent(id = "f", title = "F", startTime = schichtTag.atTime(6, 0),
+        endTime = schichtTag.atTime(14, 0), calendarId = "k")
+
+    private suspend fun kette(wecker: List<EigenerWecker>, bestand: Bestand = Bestand()): Kette {
+        val store = EigeneWeckerStore(SpeicherDataStore()) { true }
+        wecker.forEach { store.hinzufuegen(it).getOrThrow() }
+        val skipStore = SpeicherDataStore()
+        val skipRepo = AlarmSkipRepository(skipStore)
+        val manager = manager(bestand.protokoll)
+        val pause = mock<MasterPausePrefs>().also { whenever(it.pausedNow()).thenReturn(false) }
+        // 7 Tage: genau EIN Vorkommen (am Schichttag), die naechste Woche liegt dahinter.
+        val vorausschau = FakeKalenderVorausschauPrefs(7)
+        val notifier = mock<ShiftChangeNotifier>()
+        val aufrufe = mutableListOf<String>()
+        lateinit var abgleich: EigeneWeckerAbgleich
+        lateinit var useCase: AlarmUseCase
+        val skip = AlarmSkipUseCase(skipRepo, bestand, manager,
+            dagger.Lazy { EigeneWeckerAbgleicher { anlass -> aufrufe += anlass; abgleich.abgleichen(anlass) } })
+        abgleich = EigeneWeckerAbgleich(store, bestand, dagger.Lazy<IAlarmUseCase> { useCase }, skip,
+            pause, FakeShiftConfigRepository(fruehConfig), vorausschau)
+        useCase = AlarmUseCase(
+            bestand, manager, FakeShiftConfigRepository(fruehConfig),
+            ShiftRecognitionEngine(FakeShiftConfigRepository(fruehConfig)), skip, notifier, pause,
+            ShiftSpanStore(SpeicherDataStore()), FakeSyncHorizonStore(), FakeFeedNeueinlesenStore(), keineFreienTage(),
+            vorausschau, dagger.Lazy { mock<ZeitkettenArmierer>() }, mock<KrankmeldungNotifier>(),
+            eigeneWeckerAbgleich = abgleich
+        )
+        return Kette(bestand, skipStore, skipRepo, skip, abgleich, useCase, notifier, aufrufe)
+    }
+
+    /** Echte Zeit: in virtueller Zeit liefe die Grenze sofort ab, waehrend der Sync auf Dispatchers.IO wartet. */
+    private suspend fun Kette.sync(events: List<CalendarEvent>) =
+        withContext(Dispatchers.Default) { withTimeout(10_000) { alarm.syncAlarms(events, fruehConfig, null).getOrThrow() } }
+
+    private val Kette.vorkommen: List<AlarmInfo> get() = bestand.alarme.filter { it.shiftId.startsWith(SHIFT_ID_PRAEFIX) }
+
+    @Test
+    fun `Ablauf - Nicht wecken auf dem Vorkommen, danach syncAlarms - die Schicht zur gleichen Minute ist gestellt`() = runTest {
+        val k = kette(listOf(eigenAmSchichtTag))
+        k.sync(listOf(fruehDienst))
+        val vorkommen = k.vorkommen.single()
+        val schicht = k.bestand.alarme.single { it.eventId == "f" }
+        assertEquals("Vorkommen und Schicht zur gleichen Minute", vorkommen.triggerTime, schicht.triggerTime)
+
+        assertTrue(k.skip.skipNextAlarm().isSuccess)
+        val zustand = k.skipRepo.getSkipStatus().getOrThrow()
+        assertEquals("„Nicht wecken“ trifft das Vorkommen, nicht die Schicht", vorkommen.id, zustand.skippedAlarmId)
+        assertTrue("skipNextAlarm setzt das Merkmal aus #309 fuer ein eigen_-Vorkommen", zustand.skippedAlarmOhneTermin)
+
+        val ab = k.bestand.protokoll.size
+        k.sync(listOf(fruehDienst))
+        val danach = k.bestand.protokoll.drop(ab)
+
+        assertTrue("die Schicht steht", k.bestand.alarme.any { it.id == schicht.id })
+        assertTrue("und ist NACH dem Skip neu armiert (Gate laesst sie durch): $danach", "arm:${schicht.id}" in danach)
+        assertTrue("das uebersprungene Vorkommen bleibt weg", k.vorkommen.isEmpty())
+        assertFalse("und wird nicht armiert: $danach", "arm:${vorkommen.id}" in danach)
+    }
+
+    @Test
+    fun `Ablauf - Doch wecken bei unlesbarem Kalender stellt das Vorkommen sofort, ein gescheitertes Raeumen gleicht nicht ab`() = runTest {
+        // Kalender nicht lesbar: es laeuft KEIN syncAlarms() - nur Abgleiche und der Skip.
+        val k = kette(listOf(eigenAmSchichtTag))
+        k.abgleich.abgleichen("Wartung")
+        val vorkommen = k.vorkommen.single()
+        assertTrue(k.skip.skipNextAlarm().isSuccess)
+        assertTrue(k.vorkommen.isEmpty())
+        k.abgleich.abgleichen("Wartung")
+        assertTrue("ein Abgleich stellt das uebersprungene Vorkommen nicht", k.vorkommen.isEmpty())
+
+        // Raeumen scheitert: Fehler zurueck, kein Abgleich, der Skip bleibt.
+        k.skipStore.schreibenScheitert = true
+        assertTrue(k.skip.cancelSkip().isFailure)
+        assertTrue("kein Abgleich nach gescheitertem Raeumen: ${k.abgleichAufrufe}", k.abgleichAufrufe.isEmpty())
+        assertTrue(k.skipRepo.getSkipStatus().getOrThrow().isNextAlarmSkipped)
+
+        // Raeumen gelingt: das Vorkommen steht sofort wieder, ohne Sync.
+        k.skipStore.schreibenScheitert = false
+        val ab = k.bestand.protokoll.size
+        assertTrue(k.skip.cancelSkip().isSuccess)
+
+        assertEquals(listOf("Doch wecken"), k.abgleichAufrufe)
+        assertEquals("das Vorkommen ist wieder im Bestand", listOf(vorkommen), k.vorkommen)
+        assertTrue("und armiert: ${k.bestand.protokoll.drop(ab)}", "arm:${vorkommen.id}" in k.bestand.protokoll.drop(ab))
+    }
+
+    @Test
+    fun `Ablauf - nur eigene Vorkommen im Bestand - isFirstSync bleibt wahr, ein manueller Wecker zaehlt weiter`() = runTest {
+        // Der Abgleich in syncAlarms() stellt das Vorkommen VOR dem Bestands-Read.
+        val k = kette(listOf(eigenAmSchichtTag))
+        k.sync(listOf(fruehDienst))
+        assertEquals(1, k.vorkommen.size)
+        assertTrue("die Schicht ist angelegt", k.bestand.alarme.any { it.eventId == "f" })
+        verify(k.notifier, never()).notifyCreated(any())
+
+        // Gegenprobe: ein manueller Wecker im Bestand - kein erster Lauf, die neue Schicht wird gemeldet.
+        val manuell = AlarmInfo(id = 4711, shiftId = "manual_1", shiftName = "Hand$MANUELLER_ALARM_SUFFIX",
+            triggerTime = millis(schichtTag.plusDays(1).atTime(7, 0)), formattedTime = "07:00", eventId = "")
+        val g = kette(listOf(eigenAmSchichtTag), Bestand(listOf(manuell)))
+        g.sync(listOf(fruehDienst))
+        assertTrue(g.bestand.alarme.any { it.eventId == "f" })
+        verify(g.notifier, times(1)).notifyCreated(any())
     }
 
     // ------------------------------------------------------------------ Anlass 6h-Wartung

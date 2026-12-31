@@ -43,7 +43,8 @@ sealed interface AbgleichErgebnis {
 }
 
 /**
- * Die Naht fuer die Anlaesse des Abgleichs (Sync, 6h-Wartung, Boot, Ende der Master-Pause; #292
+ * Die Naht fuer die Anlaesse des Abgleichs (Sync, 6h-Wartung, Boot, Ende der Master-Pause, „Doch
+ * wecken“ ueber `AlarmSkipUseCase.cancelSkip()`; #292
  * ruft ihn nach Anlegen, Aendern und Loeschen). [KEINER] ist der Default der Konstruktoren, damit
  * die vielen Tests, die `AlarmUseCase`, `MasterPauseUseCase` und den Wartungsdienst bauen,
  * unveraendert bleiben; Hilt bindet [EigeneWeckerAbgleich] (`UseCaseModule`).

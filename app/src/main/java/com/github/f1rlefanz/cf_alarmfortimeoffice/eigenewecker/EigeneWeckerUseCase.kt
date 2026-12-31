@@ -2,11 +2,14 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker
 
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.KalenderVorausschauPrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.ZeitkettenArmierer
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueScheduleRule
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmSkipState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigeneWeckerFormat
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.TypLicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
@@ -20,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,7 +50,22 @@ interface EigeneWeckerVerwaltung {
     suspend fun aktivSetzen(id: String, aktiv: Boolean): VorgangsErgebnis
 
     suspend fun loeschen(id: String): VorgangsErgebnis
+
+    /**
+     * Legt [regel] am eigenen Wecker [weckerId] an oder ersetzt die Regel mit derselben id (#294) -
+     * mit derselben Pruefung wie am Typ ([lichtMangel]). Abgelehnt heisst: nichts gespeichert, der
+     * Grund steht in [VorgangsErgebnis.Fehler]. Der Default-Rumpf ist nur fuer Test-Doubles da, die
+     * das nicht brauchen - er speichert nichts.
+     */
+    suspend fun lichtregelSpeichern(weckerId: String, regel: HueScheduleRule): VorgangsErgebnis =
+        VorgangsErgebnis.Fehler(LICHT_NICHT_VERBUNDEN)
+
+    /** Entfernt die Lichtregel [regelId] am eigenen Wecker [weckerId]; eine unbekannte id aendert nichts. */
+    suspend fun lichtregelLoeschen(weckerId: String, regelId: String): VorgangsErgebnis =
+        VorgangsErgebnis.Fehler(LICHT_NICHT_VERBUNDEN)
 }
+
+private const val LICHT_NICHT_VERBUNDEN = "Lichtregeln eigener Wecker sind hier nicht verbunden – es wurde nichts gespeichert."
 
 /**
  * Umbau Etappe 6 (#292, SPEC E12): eigene Wecker anlegen, aendern, ein- und ausschalten, loeschen.
@@ -78,6 +97,11 @@ interface EigeneWeckerVerwaltung {
  *   Weckers verschieben sich mit Weckzeit, Wochentagen, Aktiv-Schalter und Dimm-Einstellung. Auch nach
  *   einem gescheiterten Vorgang, denn auch eine Ruecknahme schreibt; ein Vorgang ohne Schreiben kostet
  *   nur eine Neuberechnung. Der Master-Pause-Backstop sitzt in den beiden `enable()`.
+ * - **Lichtregeln (#294) schreibt jeder Weg mit derselben Pruefung wie am Typ** ([lichtMangel]: die
+ *   Pruefung von `HueRuleUseCase.validateRule`, Hoechstzahl, keine doppelte id) - auch [aendern] mit
+ *   einem ganzen Wecker, sonst liefe die Pruefung an ihm vorbei. Abgelehnt = nichts gespeichert, der
+ *   Grund in der Meldung. Aendert sich NUR das Licht, entfaellt der Abgleich: kein Vorkommen verschiebt
+ *   sich, und ein Fehlschlag beim Stellen eines anderen Vorkommens naehme sonst die Lichtregel zurueck.
  * - Die Vorgaenge laufen nacheinander ([sperre]) und `NonCancellable`: ein verlassener Bildschirm
  *   bricht keine halbe Ruecknahme ab. Die Doppeltipp-Sperre ist die des ViewModels - eine
  *   Mutex REIHT EIN, sie entprellt nicht.
@@ -130,6 +154,7 @@ class EigeneWeckerUseCase internal constructor(
     override suspend fun anlegen(entwurf: EigenerWecker): VorgangsErgebnis = vorgang("anlegen") {
         val neu = normalisiert(entwurf.copy(id = neueId()))
         eingabeMangel(neu)?.let { return@vorgang VorgangsErgebnis.Fehler(it) }
+        lichtAbgelehnt(neu.id, TypLicht(), neu.licht)?.let { return@vorgang it }
         store.lesen().onFailure { return@vorgang VorgangsErgebnis.Fehler(lesefehler(it)) }
         gateMangel()?.let { return@vorgang VorgangsErgebnis.Fehler(it) }
 
@@ -195,13 +220,45 @@ class EigeneWeckerUseCase internal constructor(
         }
     }
 
+    override suspend fun lichtregelSpeichern(weckerId: String, regel: HueScheduleRule): VorgangsErgebnis =
+        vorgang("lichtregelSpeichern") {
+            val liste = store.lesen().getOrElse { return@vorgang VorgangsErgebnis.Fehler(lesefehler(it)) }
+            val vorher = liste.firstOrNull { it.id == weckerId }
+                ?: return@vorgang VorgangsErgebnis.Fehler(NICHT_MEHR_DA)
+            // `shiftPattern` bedeutet am eigenen Wecker nichts (der Ort sagt den Wecker) - der Name
+            // traegt es, damit die gemeinsame Pruefung („Shift pattern cannot be empty“) besteht.
+            val neueRegel = regel.copy(
+                id = regel.id.ifBlank { UUID.randomUUID().toString() },
+                shiftPattern = vorher.name
+            )
+            val alt = vorher.licht.regeln
+            val stelle = alt.indexOfFirst { it.id == neueRegel.id }
+            val regeln = if (stelle < 0) alt + neueRegel else alt.mapIndexed { i, r -> if (i == stelle) neueRegel else r }
+            aendereUnterSperre(vorher, vorher.copy(licht = vorher.licht.mitRegeln(regeln)))
+        }
+
+    override suspend fun lichtregelLoeschen(weckerId: String, regelId: String): VorgangsErgebnis =
+        vorgang("lichtregelLoeschen") {
+            val liste = store.lesen().getOrElse { return@vorgang VorgangsErgebnis.Fehler(lesefehler(it)) }
+            val vorher = liste.firstOrNull { it.id == weckerId }
+                ?: return@vorgang VorgangsErgebnis.Fehler(NICHT_MEHR_DA)
+            val alt = vorher.licht.regeln
+            val stelle = alt.indexOfFirst { it.id == regelId }
+            // Schon weg (veraltete Anzeige): nichts zu tun.
+            if (stelle < 0) return@vorgang VorgangsErgebnis.Erledigt()
+            aendereUnterSperre(vorher, vorher.copy(licht = vorher.licht.mitRegeln(alt.filterIndexed { i, _ -> i != stelle })))
+        }
+
     // ------------------------------------------------------------------ Ablauf
 
     private suspend fun aendereUnterSperre(vorher: EigenerWecker, neu: EigenerWecker): VorgangsErgebnis {
         eingabeMangel(neu)?.let { return VorgangsErgebnis.Fehler(it) }
         if (neu == vorher) return VorgangsErgebnis.Erledigt()
+        lichtAbgelehnt(neu.id, vorher.licht, neu.licht)?.let { return it }
 
         store.aendern(neu).onFailure { return VorgangsErgebnis.Fehler(schreibfehler(it)) }
+        // Nur das Licht geaendert: kein Vorkommen verschiebt sich, nichts abzugleichen (siehe Klasse).
+        if (neu.copy(licht = vorher.licht) == vorher) return VorgangsErgebnis.Erledigt()
 
         return when (val pruefung = gleicheAbUndPruefe(neu, "Wecker geaendert")) {
             Pruefung.Stimmt -> VorgangsErgebnis.Erledigt()
@@ -329,6 +386,14 @@ class EigeneWeckerUseCase internal constructor(
         else -> EigeneWeckerFormat.mangel(w)
     }
 
+    /** Die Ablehnung einer Licht-Aenderung als Meldung (WARN im Log), sonst `null`. */
+    private fun lichtAbgelehnt(id: String, vorher: TypLicht, neu: TypLicht): VorgangsErgebnis.Fehler? {
+        val grund = lichtMangel(vorher, neu) ?: return null
+        // WARN+ landet im Release-Log: eine nicht gespeicherte Lichtregel ist Licht, das fehlt.
+        Logger.w(LogTags.ALARM, "⚠️ EIGENER WECKER: Lichtregel an $id abgelehnt ($grund) - nichts gespeichert")
+        return VorgangsErgebnis.Fehler("Die Lichtregel wurde nicht gespeichert: $grund")
+    }
+
     private fun normalisiert(w: EigenerWecker): EigenerWecker =
         w.copy(name = w.name.trim().ifEmpty { EigenerWecker.STANDARD_NAME })
 
@@ -436,4 +501,32 @@ internal fun vorkommenMaengel(
         }
         .map { "nicht gestellt (${it.formattedTime})" }
     return uebrig + fehlend
+}
+
+/**
+ * REINE FUNKTION (#294): warum das Licht [neu] eines eigenen Weckers nicht gespeichert werden darf,
+ * `null` = es darf. DIESELBE Pruefung wie am Typ (`HueRuleUseCase.createRule`/`updateRule` mit
+ * `TypLichtSchreiben`): jede Regel besteht [HueRuleUseCase.pruefeRegel] (Name, Ziele, Wertebereiche,
+ * Szene gegen Sonnenaufgang), hoechstens [HueRuleUseCase.MAX_RULES_PER_SHIFT] Regeln, keine id doppelt.
+ * Was am Typ ausserdem geprueft wird (Ziel-Typ vorhanden, nicht „Alle Schichten“), gibt es hier nicht:
+ * der Ort sagt den Wecker.
+ *
+ * Geprueft wird nur, was sich gegenueber [vorher] AENDERT (neue oder geaenderte Regeln, eine groessere
+ * Zahl, eine neu doppelte id): eine gespeicherte Regel, die eine spaetere Version strenger pruefte,
+ * sperrte sonst jede andere Aenderung am Wecker - Weckzeit, Aus-Schalter, Loeschen einer Regel.
+ */
+internal fun lichtMangel(vorher: TypLicht, neu: TypLicht): String? {
+    if (neu == vorher) return null
+    val bisher = vorher.regeln
+    val regeln = neu.regeln
+    regeln.filterNot { it in bisher }.forEach { regel ->
+        val pruefung = HueRuleUseCase.pruefeRegel(regel)
+        if (!pruefung.isValid) return pruefung.errors.joinToString("; ")
+    }
+    if (regeln.size > HueRuleUseCase.MAX_RULES_PER_SHIFT && regeln.size > bisher.size) {
+        return "An einem eigenen Wecker sind höchstens ${HueRuleUseCase.MAX_RULES_PER_SHIFT} Lichtregeln möglich."
+    }
+    fun doppelte(liste: List<HueScheduleRule>) = liste.groupBy { it.id }.filterValues { it.size > 1 }.keys
+    if ((doppelte(regeln) - doppelte(bisher)).isNotEmpty()) return "Diese Regel gibt es bereits."
+    return null
 }

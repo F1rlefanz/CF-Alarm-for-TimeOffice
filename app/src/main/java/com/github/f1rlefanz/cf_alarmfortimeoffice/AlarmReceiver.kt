@@ -14,6 +14,9 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.AlarmPrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.GeklingelteWeckzeiten
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.WecktonAnstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.dimmer.ZeitkettenArmierer
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.eigeneAlarmId
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.IHueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
@@ -22,6 +25,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftMatch
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.IAlarmSkipUseCase
@@ -37,6 +41,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
@@ -68,6 +74,8 @@ class AlarmReceiver : BroadcastReceiver() {
     @Inject lateinit var zeitkettenArmierer: dagger.Lazy<ZeitkettenArmierer>
     /** Lazy und nur bei entsperrtem Speicher gelesen - CE-DataStore (siehe Aufrufstelle). */
     @Inject lateinit var freieTageStore: dagger.Lazy<FreieTageStore>
+    /** Lazy und nur im entsperrten Hue-Zweig gelesen - CE-DataStore (#294, siehe [hueZiel]). */
+    @Inject lateinit var eigeneWeckerStore: dagger.Lazy<EigeneWeckerStore>
 
     companion object {
         /**
@@ -199,6 +207,132 @@ class AlarmReceiver : BroadcastReceiver() {
          */
         internal fun weckzeitFuerHue(istSnooze: Boolean, snoozeWeckzeit: Long?, alarmTrigger: Long?): Long? =
             if (istSnooze) snoozeWeckzeit else alarmTrigger
+
+        /** Wessen Lichtregeln ein Weckvorgang ausfuehrt (#294) - siehe [hueZiel]. */
+        internal sealed interface HueZiel {
+            /** Wie bisher: die Regeln am Typ, zugeordnet ueber den reinen Schichtnamen. */
+            data object Schicht : HueZiel
+
+            /** Das Vorkommen eines eigenen Weckers: dessen Regeln, bestimmt ueber seine Kennung. */
+            data class Eigener(val wecker: EigenerWecker) : HueZiel
+
+            /** Kein Licht. [warnen] = ein Lesefehler (WARN, landet im Release-Log), sonst nur Debug. */
+            data class KeinLicht(val grund: String, val warnen: Boolean) : HueZiel
+        }
+
+        /**
+         * LICHT AM EIGENEN WECKER (#294, SPEC E12): Wessen Lichtregeln dieser Weckvorgang ausfuehrt.
+         * Reine Funktion mit Lambda (Muster [isSilentAlarm]), damit die Zuordnung ohne Android pruefbar ist.
+         *
+         * Ein eigener Wecker wird ueber seine KENNUNG bestimmt, NIE ueber den Namen: sein Vorkommen heisst
+         * „<Name> (Manuell)“, und bis #294 fand `findDefinitionFor(reinerSchichtname(...))` so einen
+         * gleichnamigen Typ und schaltete DESSEN Licht. Zwei Quellen fuer die Kennung, weil der Intent keine
+         * `shiftId` traegt (`AlarmManagerService` liegt ausserhalb des Pakets):
+         * 1. [shiftId] aus der `AlarmInfo` des Bestands (`eigen_<id>_<yyyyMMdd>`), wenn sie da ist.
+         * 2. KALTER PROZESS (der Normalfall, siehe [isSilentAlarm]): der Bestand hat den gerade klingelnden
+         *    Wecker beim Laden verworfen, [shiftId] ist `null`. Dann wird die Kennung aus [alarmId]
+         *    zurueckgerechnet: `eigeneAlarmId(id, datum)` haengt allein an Kennung und Datum. Das Datum
+         *    kommt aus der geplanten [weckzeit] (beim Schlummern die erste), je einen Tag Rand fuer einen
+         *    Zonenwechsel zwischen Stellen und Klingeln; ohne Weckzeit heute und gestern.
+         *
+         * Die Liste wird nur gelesen, wenn das Vorkommen eigen sein KANN: [shiftId] beginnt mit `eigen_`,
+         * oder sie fehlt und der Name endet auf [MANUELLER_ALARM_SUFFIX]. Ein Schicht-Wecker laeuft
+         * wortgleich wie bisher, ohne den Store anzufassen.
+         *
+         * Ausgaenge, wenn eigen moeglich:
+         * - Liste unlesbar (Festlegung des Betreuers: kein Licht, WARN, der Wecker klingelt trotzdem):
+         *   [HueZiel.KeinLicht] - auch fuer einen kalt gestarteten MANUELLEN Wecker, denn ohne Liste ist er
+         *   von einem eigenen nicht zu unterscheiden, und der Name darf nie entscheiden. Hingenommen: ein
+         *   Doppelfehler (kalter Prozess UND unlesbare Liste).
+         * - Kennung gefunden: [HueZiel.Eigener]. Laut Bestand eigen, aber der Wecker ist weg (geloescht):
+         *   [HueZiel.KeinLicht], kein Rueckfall auf den Namen.
+         * - Sonst (kalter Prozess, kein eigener Wecker passt): ein manueller Wecker, [HueZiel.Schicht].
+         *   Bekannte Luecke (#314): ein eigener Wecker, der WAEHREND seines Schlummerns geloescht wurde,
+         *   ist hier von einem manuellen nicht zu unterscheiden (sein Schlummer bleibt beim Loeschen scharf).
+         */
+        internal suspend fun hueZiel(
+            alarmId: Int,
+            shiftName: String,
+            shiftId: String?,
+            weckzeit: Long?,
+            jetzt: Long,
+            zone: ZoneId,
+            leseEigene: suspend () -> Result<List<EigenerWecker>>
+        ): HueZiel {
+            val eigenLautBestand = shiftId?.startsWith(SHIFT_ID_PRAEFIX)
+            if (eigenLautBestand == false || (eigenLautBestand == null && !shiftName.endsWith(MANUELLER_ALARM_SUFFIX))) {
+                return HueZiel.Schicht
+            }
+            val liste = try {
+                leseEigene()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                Result.failure(e)
+            }.getOrElse {
+                return HueZiel.KeinLicht("eigene Wecker nicht lesbar (${it.javaClass.simpleName})", warnen = true)
+            }
+            val treffer = if (shiftId != null) {
+                liste.firstOrNull { shiftId.startsWith("$SHIFT_ID_PRAEFIX${it.id}_") }
+            } else {
+                val tag = Instant.ofEpochMilli(weckzeit ?: jetzt).atZone(zone).toLocalDate()
+                val tage: List<LocalDate> =
+                    if (weckzeit != null) listOf(tag, tag.minusDays(1), tag.plusDays(1)) else listOf(tag, tag.minusDays(1))
+                liste.firstOrNull { w -> tage.any { eigeneAlarmId(w.id, it) == alarmId } }
+            }
+            return when {
+                treffer != null -> HueZiel.Eigener(treffer)
+                shiftId != null -> HueZiel.KeinLicht("kein eigener Wecker mehr zu $shiftId", warnen = false)
+                else -> HueZiel.Schicht
+            }
+        }
+
+        /**
+         * Die Hue-Ausfuehrung eines Weckvorgangs (#294): [hueZiel] entscheidet, dann laufen die Regeln am
+         * Typ ([fuehreTypRegelnAus], der Weg wie bisher) ODER die des eigenen Weckers
+         * ([IHueRuleUseCase.executeRulesForEigenenWecker]) ODER keine. Genau diese Funktion ruft
+         * `onReceive` - innerhalb von [fuehreWeckvorgangAus], also hinter `userUnlocked`, unter
+         * [HUE_EXECUTION_BUDGET_MS] und auch beim stummen Wecker (Lichtwecker, #251). Wirft nur
+         * `CancellationException`: ein Fehler hier darf den Weckvorgang nie beruehren.
+         */
+        internal suspend fun fuehreHueAusFuerWecker(
+            alarmId: Int,
+            shiftName: String,
+            shiftId: String?,
+            weckzeit: Long?,
+            leseEigene: suspend () -> Result<List<EigenerWecker>>,
+            hue: IHueRuleUseCase,
+            fuehreTypRegelnAus: suspend () -> Unit,
+            jetzt: Long = System.currentTimeMillis(),
+            zone: ZoneId = ZoneId.systemDefault()
+        ) {
+            try {
+                when (val ziel = hueZiel(alarmId, shiftName, shiftId, weckzeit, jetzt, zone, leseEigene)) {
+                    HueZiel.Schicht -> fuehreTypRegelnAus()
+                    is HueZiel.KeinLicht -> if (ziel.warnen) {
+                        Logger.w(LogTags.ALARM_RECEIVER, "🎨⚠️ HUE: Alarm $alarmId - ${ziel.grund}: kein Licht, der Wecker klingelt davon unberuehrt")
+                    } else {
+                        Logger.d(LogTags.ALARM_RECEIVER, "🎨💡 HUE: Alarm $alarmId - ${ziel.grund} (kein Licht)")
+                    }
+                    is HueZiel.Eigener -> {
+                        Logger.business(LogTags.ALARM_RECEIVER, "🎨 Starting Hue rule execution for eigener Wecker ${ziel.wecker.id}")
+                        hue.executeRulesForEigenenWecker(ziel.wecker, weckzeit)
+                            .onSuccess { r ->
+                                Logger.business(
+                                    LogTags.ALARM_RECEIVER,
+                                    "🎨 Eigener Wecker ${ziel.wecker.id}: ${r.rulesExecuted} Regel(n), ${r.successfulActions}/${r.actionsExecuted} Aktionen erfolgreich"
+                                )
+                                if (r.errors.isNotEmpty()) Logger.w(LogTags.ALARM_RECEIVER, "🎨⚠️ Some Hue actions failed: ${r.errors}")
+                            }
+                            .onFailure { Logger.w(LogTags.ALARM_RECEIVER, "🎨❌ Hue rule execution failed (eigener Wecker ${ziel.wecker.id})", it) }
+                    }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                Logger.e(LogTags.ALARM_RECEIVER, "🎨❌ Critical error in Hue integration", e)
+            }
+        }
 
         /**
          * Die GEPLANTE Weckzeit dieses Weckers, fuer die Tageslicht-Bedingung (#140). Reine Funktion
@@ -570,7 +704,16 @@ class AlarmReceiver : BroadcastReceiver() {
                                 Logger.w(LogTags.ALARM_RECEIVER, "⚠️ HUE: Weckzeit fuer die Tageslicht-Bedingung nicht lesbar - kein Filter", e)
                                 null
                             }
-                            executeHueRulesForAlarm(shiftName, hueWeckzeit)
+                            // Wessen Regeln - Typ oder eigener Wecker (ueber die Kennung, #294): [hueZiel].
+                            fuehreHueAusFuerWecker(
+                                alarmId = alarmId,
+                                shiftName = shiftName,
+                                shiftId = alarmInfo?.shiftId,
+                                weckzeit = hueWeckzeit,
+                                leseEigene = { eigeneWeckerStore.get().lesen() },
+                                hue = hueRuleUseCase,
+                                fuehreTypRegelnAus = { executeHueRulesForAlarm(shiftName, hueWeckzeit) }
+                            )
                         }
                     )
                     if (!hueImBudget) {

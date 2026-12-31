@@ -11,6 +11,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.RuleExe
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.TargetReconcileResult
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.RuleValidationResult
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.util.HueConstants
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftMatch
@@ -76,7 +77,8 @@ class HueRuleUseCase @Inject constructor(
     internal var jetzt: () -> Long = System::currentTimeMillis
 
     companion object {
-        private const val MAX_RULES_PER_SHIFT = 10
+        /** Hoechstzahl der Lichtregeln je Typ - und je eigenem Wecker (#294, dieselbe Pruefung). */
+        internal const val MAX_RULES_PER_SHIFT = 10
 
         /**
          * Schichtmuster einer Regel, die fuer JEDE Schicht gilt (Editor: "Alle Schichten").
@@ -100,6 +102,89 @@ class HueRuleUseCase @Inject constructor(
          * instead of waiting for the real configured duration (which can be many minutes).
          */
         private const val AUTO_OFF_TEST_DURATION_SECONDS = 20
+
+        /**
+         * Die Pruefung einer Lichtregel (Name, Ziele, Wertebereiche, Szene gegen Sonnenaufgang) als
+         * REINE Funktion - der Kern von [validateRule]. Herausgeloest fuer #294: Die Lichtregeln eines
+         * eigenen Weckers (`EigeneWeckerUseCase`) nehmen DIESELBE Pruefung wie die am Typ, ohne eine
+         * Instanz dieses UseCase zu brauchen.
+         */
+        internal fun pruefeRegel(rule: HueSchedule): RuleValidationResult {
+            val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
+        
+            if (rule.name.length < MIN_RULE_NAME_LENGTH) {
+                errors.add("Rule name must be at least $MIN_RULE_NAME_LENGTH characters long")
+            }
+        
+            if (rule.name.length > MAX_RULE_NAME_LENGTH) {
+                errors.add("Rule name must be at most $MAX_RULE_NAME_LENGTH characters long")
+            }
+        
+            if (rule.shiftPattern.isBlank()) {
+                errors.add("Shift pattern cannot be empty")
+            }
+        
+            if (rule.lightActions.isEmpty()) {
+                errors.add("Rule must have at least one light action")
+            }
+        
+            // Sonnenaufgang und Szene schliessen sich aus: die Rampe erzeugt den Lichtzustand ueber
+            // die Zeit, die Szene bringt ihn fertig mit. Beides zusammen waeren zwei Wahrheiten fuer
+            // denselben Zustand, und welche gewinnt, haenge am Timing zweier Bridge-Aufrufe.
+            if (rule.sunrise?.enabled == true && rule.lightActions.any { it.isScene }) {
+                errors.add("Sonnenaufgang und Szene schliessen sich aus - waehle eines von beidem")
+            }
+
+            rule.lightActions.forEach { action ->
+                if (action.targetId.isBlank()) {
+                    errors.add("Light action must have a valid target ID")
+                }
+
+                if (action.isScene) {
+                    // Eine Szene wird ueber /groups/<id>/action angewendet - ohne Gruppenziel gibt
+                    // es keinen Endpunkt, an den sie gehen koennte.
+                    if (!action.isGroup) {
+                        errors.add("Ein Szenen-Ziel braucht eine Gruppe (Raum oder Zone)")
+                    }
+                    if (action.brightness != null || action.hue != null ||
+                        action.saturation != null || action.colorTemperature != null
+                    ) {
+                        errors.add("Eine Szene bestimmt Helligkeit und Farbe selbst")
+                    }
+                }
+            
+                action.brightness?.let { brightness ->
+                    if (brightness < 0 || brightness > 255) {
+                        errors.add("Brightness must be between 0 and 255")
+                    }
+                }
+            
+                action.hue?.let { hue ->
+                    if (hue < 0 || hue > 65535) {
+                        errors.add("Hue must be between 0 and 65535")
+                    }
+                }
+            
+                action.saturation?.let { saturation ->
+                    if (saturation < 0 || saturation > 255) {
+                        errors.add("Saturation must be between 0 and 255")
+                    }
+                }
+
+                action.colorTemperature?.let { ct ->
+                    if (ct < HueConstants.Lights.MIN_COLOR_TEMPERATURE || ct > HueConstants.Lights.MAX_COLOR_TEMPERATURE) {
+                        errors.add("Color temperature must be between ${HueConstants.Lights.MIN_COLOR_TEMPERATURE} and ${HueConstants.Lights.MAX_COLOR_TEMPERATURE} mireds")
+                    }
+                }
+            }
+        
+            return RuleValidationResult(
+                isValid = errors.isEmpty(),
+                errors = errors,
+                warnings = warnings
+            )
+        }
 
         /**
          * Auto-Aus-Ziele von BEREITS AUSGEWAEHLTEN Regeln - bewusst OHNE eigenen Schicht-Filter
@@ -297,22 +382,26 @@ class HueRuleUseCase @Inject constructor(
 
             Logger.i(LogTags.HUE_USECASE, "Found ${matchingRules.size} rules matching shift '$shiftName'")
 
-            // TAGESLICHT (#140): erst NACH der Schicht-Auswahl, und der Ort wird nur gelesen, wenn
-            // eine passende Regel ueberhaupt eine Schwelle traegt. Ohne Weckzeit kein Filter -
-            // im Zweifel Licht. Weil der Weckzeit-Pfad dieselbe Liste an Finalisieren und
-            // autoOffTargetsOf() weitergibt, entfaellt eine Regel dort ganz oder gar nicht.
-            if (weckzeit == null || matchingRules.none { it.hellAb != HellAb.IMMER }) {
-                return Result.success(matchingRules)
-            }
-            val stand = tageslichtStand()
-            Result.success(matchingRules.filter { it.laeuftBeiTageslichtMitLog(weckzeit, stand) })
-            
+            Result.success(nachTageslicht(matchingRules, weckzeit))
+
         } catch (e: Exception) {
             Logger.e(LogTags.HUE_USECASE, "Failed to find applicable rules", e)
             Result.failure(e)
         }
     }
-    
+
+    /**
+     * TAGESLICHT (#140): erst NACH der Auswahl nach Schicht bzw. Wecker, und der Ort wird nur
+     * gelesen, wenn eine Regel ueberhaupt eine Schwelle traegt. Ohne Weckzeit kein Filter - im
+     * Zweifel Licht. Weil der Weckzeit-Pfad dieselbe Liste an Finalisieren und autoOffTargetsOf()
+     * weitergibt, entfaellt eine Regel dort ganz oder gar nicht.
+     */
+    private suspend fun nachTageslicht(rules: List<HueSchedule>, weckzeit: Long?): List<HueSchedule> {
+        if (weckzeit == null || rules.none { it.hellAb != HellAb.IMMER }) return rules
+        val stand = tageslichtStand()
+        return rules.filter { it.laeuftBeiTageslichtMitLog(weckzeit, stand) }
+    }
+
     override suspend fun executeRulesForAlarm(
         shift: ShiftMatch,
         alarmTime: LocalTime,
@@ -322,12 +411,61 @@ class HueRuleUseCase @Inject constructor(
 
         return try {
             val applicableRulesResult = findApplicableRules(shift, alarmTime, weckzeit)
-            
+
             if (applicableRulesResult.isFailure) {
                 return Result.failure(applicableRulesResult.exceptionOrNull() ?: Exception("Failed to find rules"))
             }
-            
-            val applicableRules = applicableRulesResult.getOrNull() ?: emptyList()
+
+            fuehreRegelnAus(applicableRulesResult.getOrNull() ?: emptyList(), shift.shiftDefinition.name, weckzeit)
+        } catch (e: Exception) {
+            Logger.e(LogTags.HUE_USECASE, "Failed to execute rules for alarm", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Umbau Etappe 6 (#294, SPEC E12): die Lichtregeln EINES EIGENEN WECKERS zu seinem Vorkommen.
+     * Den Wecker hat der Aufrufer (`AlarmReceiver.hueZiel`) ueber seine KENNUNG bestimmt, nie ueber
+     * den Namen. Deshalb wird hier weder [getAllRules] gelesen noch nach Schichtnamen gefiltert
+     * ([passtAufSchicht]): die Regeln eines gleichnamigen Typs koennen nicht greifen. Auswahl sonst wie
+     * [findApplicableRules] (`enabled`, Tageslicht an [weckzeit]); Ausfuehrung, Sonnenaufgang und
+     * Auto-Aus als Bridge-Zeitplan wortgleich wie [executeRulesForAlarm] ([fuehreRegelnAus]).
+     *
+     * Eine „vor dem Wecker“-Rampe wird hier nur finalisiert: der Vorab-Sonnenaufgang plant nach dem
+     * Schichtnamen und kennt eigene Wecker nicht (eigenes Issue). Das Licht geht dann zur Weckzeit
+     * auf den Endzustand.
+     */
+    override suspend fun executeRulesForEigenenWecker(
+        wecker: EigenerWecker,
+        weckzeit: Long?
+    ): Result<RuleExecutionResult> {
+        Logger.i(LogTags.HUE_USECASE, "Executing rules for eigener Wecker ${wecker.id}")
+        return try {
+            // WARN+ landet im Release-Log: das ist Licht, das am Wecktag nicht angeht.
+            if (wecker.licht.unlesbareRegeln > 0) {
+                Logger.w(LogTags.HUE_USECASE, "${wecker.licht.unlesbareRegeln} Lichtregel(n) am eigenen Wecker ${wecker.id} von dieser Version nicht deutbar - laufen nicht")
+            }
+            val regeln = eigeneLichtRegeln(wecker).filter { it.enabled }
+            fuehreRegelnAus(nachTageslicht(regeln, weckzeit), wecker.name, weckzeit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(LogTags.HUE_USECASE, "Failed to execute rules for eigener Wecker ${wecker.id}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Schaltet BEREITS AUSGEWAEHLTE Regeln zur Weckzeit und legt ihr Auto-Aus auf der Bridge an -
+     * der gemeinsame Rumpf von [executeRulesForAlarm] und [executeRulesForEigenenWecker]; die
+     * Auswahl gehoert dem Aufrufer. [autoAusAnlass] reicht nur an `scheduleBridgeAutoOff` durch.
+     */
+    private suspend fun fuehreRegelnAus(
+        applicableRules: List<HueSchedule>,
+        autoAusAnlass: String,
+        weckzeit: Long?
+    ): Result<RuleExecutionResult> {
+        return try {
             val errors = mutableListOf<String>()
             var totalActions = 0
             var successfulActions = 0
@@ -406,7 +544,7 @@ class HueRuleUseCase @Inject constructor(
             // Licht ist ja an.
             try {
                 val autoOffTargets = autoOffTargetsOf(applicableRules, fruehAusFuer(applicableRules, weckzeit))
-                lightUseCase.scheduleBridgeAutoOff(autoOffTargets, shift.shiftDefinition.name)
+                lightUseCase.scheduleBridgeAutoOff(autoOffTargets, autoAusAnlass)
                     .onFailure { errors.add("Bridge-Zeitplan fuer Auto-Aus fehlgeschlagen: ${it.message}") }
             } catch (e: Exception) {
                 Logger.e(LogTags.HUE_USECASE, "Failed to schedule bridge-side auto-off", e)
@@ -619,83 +757,8 @@ class HueRuleUseCase @Inject constructor(
     }
 
     override suspend fun validateRule(rule: HueSchedule): Result<RuleValidationResult> {
-        val errors = mutableListOf<String>()
-        val warnings = mutableListOf<String>()
-        
-        if (rule.name.length < MIN_RULE_NAME_LENGTH) {
-            errors.add("Rule name must be at least $MIN_RULE_NAME_LENGTH characters long")
-        }
-        
-        if (rule.name.length > MAX_RULE_NAME_LENGTH) {
-            errors.add("Rule name must be at most $MAX_RULE_NAME_LENGTH characters long")
-        }
-        
-        if (rule.shiftPattern.isBlank()) {
-            errors.add("Shift pattern cannot be empty")
-        }
-        
-        if (rule.lightActions.isEmpty()) {
-            errors.add("Rule must have at least one light action")
-        }
-        
-        // Sonnenaufgang und Szene schliessen sich aus: die Rampe erzeugt den Lichtzustand ueber
-        // die Zeit, die Szene bringt ihn fertig mit. Beides zusammen waeren zwei Wahrheiten fuer
-        // denselben Zustand, und welche gewinnt, haenge am Timing zweier Bridge-Aufrufe.
-        if (rule.sunrise?.enabled == true && rule.lightActions.any { it.isScene }) {
-            errors.add("Sonnenaufgang und Szene schliessen sich aus - waehle eines von beidem")
-        }
-
-        rule.lightActions.forEach { action ->
-            if (action.targetId.isBlank()) {
-                errors.add("Light action must have a valid target ID")
-            }
-
-            if (action.isScene) {
-                // Eine Szene wird ueber /groups/<id>/action angewendet - ohne Gruppenziel gibt
-                // es keinen Endpunkt, an den sie gehen koennte.
-                if (!action.isGroup) {
-                    errors.add("Ein Szenen-Ziel braucht eine Gruppe (Raum oder Zone)")
-                }
-                if (action.brightness != null || action.hue != null ||
-                    action.saturation != null || action.colorTemperature != null
-                ) {
-                    errors.add("Eine Szene bestimmt Helligkeit und Farbe selbst")
-                }
-            }
-            
-            action.brightness?.let { brightness ->
-                if (brightness < 0 || brightness > 255) {
-                    errors.add("Brightness must be between 0 and 255")
-                }
-            }
-            
-            action.hue?.let { hue ->
-                if (hue < 0 || hue > 65535) {
-                    errors.add("Hue must be between 0 and 65535")
-                }
-            }
-            
-            action.saturation?.let { saturation ->
-                if (saturation < 0 || saturation > 255) {
-                    errors.add("Saturation must be between 0 and 255")
-                }
-            }
-
-            action.colorTemperature?.let { ct ->
-                if (ct < HueConstants.Lights.MIN_COLOR_TEMPERATURE || ct > HueConstants.Lights.MAX_COLOR_TEMPERATURE) {
-                    errors.add("Color temperature must be between ${HueConstants.Lights.MIN_COLOR_TEMPERATURE} and ${HueConstants.Lights.MAX_COLOR_TEMPERATURE} mireds")
-                }
-            }
-        }
-        
-        val result = RuleValidationResult(
-            isValid = errors.isEmpty(),
-            errors = errors,
-            warnings = warnings
-        )
-        
-        Logger.d(LogTags.HUE_USECASE, "Rule validation result: ${if (result.isValid) "VALID" else "INVALID"} (${errors.size} errors, ${warnings.size} warnings)")
-        
+        val result = pruefeRegel(rule)
+        Logger.d(LogTags.HUE_USECASE, "Rule validation result: ${if (result.isValid) "VALID" else "INVALID"} (${result.errors.size} errors, ${result.warnings.size} warnings)")
         return Result.success(result)
     }
     
@@ -1063,6 +1126,18 @@ private fun HueSchedule.logVorgezogen(hell: Long, stand: TageslichtStand) {
         .format(DateTimeFormatter.ofPattern("HH:mm"))
     Logger.w(LogTags.HUE_USECASE, "Regel $id: Auto-Aus vorgezogen auf $ausBeiHell ($uhrzeit)")
 }
+
+/**
+ * Die deutbaren Lichtregeln eines eigenen Weckers (#294) - EINE Herleitung fuer die Ausfuehrung
+ * ([HueRuleUseCase.executeRulesForEigenenWecker]) und die Licht-Spur der Tagesbaender.
+ *
+ * `shiftPattern` hat an einem eigenen Wecker so wenig Bedeutung wie am Typ: der Ort sagt den Wecker.
+ * Es wird mit dem Namen des Weckers ueberschrieben, damit Auswahl-Funktionen, die nach Namen fragen
+ * (`geltendeLichtRegeln` der Leiste), genau diese Liste wiedererkennen. Zugeordnet wird der Wecker
+ * selbst nie ueber diesen Namen, sondern ueber seine Kennung.
+ */
+internal fun eigeneLichtRegeln(wecker: EigenerWecker): List<HueSchedule> =
+    wecker.licht.regeln.map { it.copy(shiftPattern = wecker.name) }
 
 /** Minuten von [von] bis [bis], aufgerundet - ein Timer endet nie VOR dem Hell-Zeitpunkt. */
 internal fun aufgerundeteMinuten(von: Long, bis: Long): Int = Math.floorDiv(bis - von + 59_999, 60_000L).toInt()

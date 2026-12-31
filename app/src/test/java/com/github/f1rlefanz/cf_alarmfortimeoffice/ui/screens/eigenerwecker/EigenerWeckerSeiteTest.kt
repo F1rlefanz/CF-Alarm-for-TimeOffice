@@ -43,6 +43,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -317,5 +318,47 @@ class EigenerWeckerSeiteTest {
         assertFalse(vorschau.alarmReadFailed)
         assertTrue(vorschau.intervals.isEmpty())
         assertNotNull(DimmenAbschnittLogik.neuesFenster(true))
+    }
+
+    // --- Der Einstieg (Betreuer-Entscheidung 2 in #296) ----------------------------------------
+
+    /** Quelltext ohne Kommentarzeilen: sie nennen die Namen der Kette absichtlich. */
+    private fun code(relativerPfad: String): String {
+        val basis = listOf(File("app/src/main/java"), File("src/main/java")).firstOrNull { it.isDirectory }
+            ?: error("Quellverzeichnis nicht gefunden (Arbeitsverzeichnis ${File(".").absolutePath})")
+        val datei = File(basis, "com/github/f1rlefanz/cf_alarmfortimeoffice/$relativerPfad")
+        require(datei.isFile) { "Quelldatei nicht gefunden: ${datei.absolutePath}" }
+        return datei.readLines().filterNot { it.trimStart().startsWith("//") || it.trimStart().startsWith("*") }
+            .joinToString("\n")
+    }
+
+    /**
+     * Ohne diese Kette gibt es die Seite fuer den Nutzer nicht (Regel „Funktion ohne Bedienoberflaeche“): eine
+     * Compose-Oberflaeche laesst sich in diesem Modul nicht rendern, geprueft wird der Weg des Tipps von der
+     * Zeile bis zur Navigation - jedes Glied einzeln, jedes mit dem Wert, den der Nutzer erwartet.
+     */
+    @Test
+    fun `ein Tipp auf die Zeile eines eigenen Weckers erreicht die Navigation zu seiner Seite`() {
+        val zeile = code("ui/screens/tabs/wecker/EigeneWeckerListe.kt")
+        val tab = code("ui/screens/tabs/WeckerTabContent.kt")
+        val inhalt = code("ui/screens/MainContentScreen.kt")
+        val haupt = code("ui/screens/MainScreen.kt")
+
+        // Die Zeile meldet ihre Kennung nach oben - und nur die Textspalte ist tippbar (kein Schalter, kein „Löschen“).
+        assertTrue("die Zeile ruft onOeffnen mit der Kennung des Weckers", zeile.contains("onOeffnen = { onOeffnen(wecker.id) }"))
+        assertTrue("die Textspalte der Zeile ist tippbar", zeile.contains(".clickable(onClickLabel = EigeneWeckerTexte.EINSTELLEN"))
+        assertEquals(
+            "genau EINE tippbare Flaeche je Zeile: Schalter und „Löschen“ bleiben eigene Ziele",
+            1, Regex("""\.clickable\(""").findAll(zeile).count()
+        )
+        // Der sichtbare Hinweis steht in der Zeile - ein tippbarer Text ohne Wort waere nicht zu finden.
+        assertTrue("die Zeile zeigt das Wort", zeile.contains("EigeneWeckerTexte.EINSTELLEN,"))
+
+        assertTrue("WeckerTabContent reicht onOeffnen durch", tab.contains("onOeffnen = onEigenerWeckerOeffnen"))
+        assertTrue("MainContentScreen reicht den Tipp an MainScreen", inhalt.contains("onEigenerWeckerOeffnen = onShowEigenerWecker"))
+        assertTrue(
+            "MainScreen oeffnet die Seite mit der Kennung und dem Tab, aus dem sie kam (Zurueck fuehrt dorthin)",
+            haupt.contains("onShowEigenerWecker = { id -> navigationViewModel.navigateToEigenerWecker(id, state.selectedTab) }")
+        )
     }
 }

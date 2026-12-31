@@ -176,6 +176,8 @@ fun WeckerTabContent(
     eigeneWecker: EigeneWeckerUiState,
     onEigenerWeckerAktiv: (id: String, aktiv: Boolean) -> Unit,
     onEigenerWeckerLoeschen: (id: String) -> Unit,
+    /** Tipp auf eine Zeile der Liste: die Seite des Weckers (#296). Ohne Default (Anzeigepfad). */
+    onEigenerWeckerOeffnen: (id: String) -> Unit,
     onEigeneMeldungGesehen: () -> Unit,
     /**
      * „Typ „<Name>“ einstellen" im aufgeklappten Tag (#290): die Typ-Seite dieses Typs. Zurück führt über die Typ-Liste
@@ -336,6 +338,7 @@ fun WeckerTabContent(
                             zustand = eigeneWecker,
                             onAktiv = onEigenerWeckerAktiv,
                             onLoeschen = onEigenerWeckerLoeschen,
+                            onOeffnen = onEigenerWeckerOeffnen,
                             onMeldungGesehen = onEigeneMeldungGesehen
                         )
                     }

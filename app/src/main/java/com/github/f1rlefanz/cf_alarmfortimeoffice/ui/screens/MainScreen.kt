@@ -767,6 +767,8 @@ fun MainScreen(
                     onShowTypSeite = { id -> navigationViewModel.navigateToTypSeite(id, state.selectedTab) },
                     // Die feste Zeile „Ohne Kalendereintrag“ aus dem aufgeklappten Tag (#290): derselbe Herkunfts-Tab.
                     onShowOhneEintragSeite = { navigationViewModel.navigateToOhneEintragSeite(state.selectedTab) },
+                    // Tipp auf einen eigenen Wecker in der Liste (#296): seine Seite, Zurueck in diesen Tab.
+                    onShowEigenerWecker = { id -> navigationViewModel.navigateToEigenerWecker(id, state.selectedTab) },
                     onShowHueSettings = { navigationViewModel.navigateToHueSettings() },
                     onShowDndSettings = { navigationViewModel.navigateToDndSettings() },
                     onShowOrtFuerTageslicht = {

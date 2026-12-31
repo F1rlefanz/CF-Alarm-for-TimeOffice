@@ -1,6 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AlarmAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +104,12 @@ internal object EigeneWeckerTexte {
     const val NICHT_LESBAR = "Eigene Wecker nicht lesbar – sie werden gerade nicht gestellt."
 
     const val LOESCHEN_TEXT = "Der Wecker wird nicht mehr gestellt."
+
+    /**
+     * Das sichtbare Wort an der Zeile (#296): ein Tipp auf Name und Zeit oeffnet die Seite des Weckers. Ein blosses
+     * Symbol koennte nicht sagen, WAS es tut; der Schalter und „Löschen“ bleiben eigene Ziele.
+     */
+    const val EINSTELLEN = "Einstellen"
 
     /** Feste Kuerzel - nicht `getDisplayName`, das je nach Sprachdaten „Mo.“ liefern kann. */
     val WOCHENTAGE: List<Pair<DayOfWeek, String>> = listOf(
@@ -435,6 +444,7 @@ internal fun EigeneWeckerKarteInhalt(
     zustand: EigeneWeckerUiState,
     onAktiv: (id: String, aktiv: Boolean) -> Unit,
     onLoeschen: (id: String) -> Unit,
+    onOeffnen: (id: String) -> Unit,
     onMeldungGesehen: () -> Unit
 ) {
     val anzeige = EigeneWeckerTexte.listenAnzeige(zustand.liste)
@@ -463,7 +473,8 @@ internal fun EigeneWeckerKarteInhalt(
                     wecker = wecker,
                     gesperrt = zustand.vorgangLaeuft,
                     onAktiv = { aktiv -> onAktiv(wecker.id, aktiv) },
-                    onLoeschen = { loeschKandidat = wecker.id }
+                    onLoeschen = { loeschKandidat = wecker.id },
+                    onOeffnen = { onOeffnen(wecker.id) }
                 )
             }
         }
@@ -497,17 +508,37 @@ private fun EigeneWeckerZeile(
     wecker: EigenerWecker,
     gesperrt: Boolean,
     onAktiv: (Boolean) -> Unit,
-    onLoeschen: () -> Unit
+    onLoeschen: () -> Unit,
+    onOeffnen: () -> Unit
 ) {
     InhaltUndBedienung(
         inhalt = { modifier ->
-            Column(modifier = modifier) {
+            // Nur die Textspalte oeffnet die Seite (mind. 48 dp hoch); Schalter und „Loeschen“ stehen daneben bzw.
+            // darunter und schlucken ihren Tipp selbst.
+            Column(
+                modifier = modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(onClickLabel = EigeneWeckerTexte.EINSTELLEN, role = Role.Button, onClick = onOeffnen)
+            ) {
                 Text(wecker.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(
                     EigeneWeckerTexte.zeitUndTage(wecker),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        EigeneWeckerTexte.EINSTELLEN,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         },
         untereinanderAusrichtung = Alignment.Start

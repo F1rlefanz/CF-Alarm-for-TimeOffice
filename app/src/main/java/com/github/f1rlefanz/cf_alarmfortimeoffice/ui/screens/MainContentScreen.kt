@@ -107,6 +107,7 @@ fun MainContentScreen(
     onShowEventList: () -> Unit,
     onShowTypSeite: (String) -> Unit,
     onShowOhneEintragSeite: () -> Unit,
+    onShowEigenerWecker: (String) -> Unit,
     onShowHueSettings: () -> Unit,
     onShowDndSettings: () -> Unit,
     onShowOrtFuerTageslicht: () -> Unit
@@ -408,6 +409,7 @@ fun MainContentScreen(
                         eigeneWecker = eigeneWeckerState,
                         onEigenerWeckerAktiv = { id, aktiv -> eigeneWeckerViewModel.aktivSetzen(id, aktiv) },
                         onEigenerWeckerLoeschen = { id -> eigeneWeckerViewModel.loeschen(id) },
+                        onEigenerWeckerOeffnen = onShowEigenerWecker,
                         onEigeneMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
                         // „Typ „<Name>“ einstellen“ im aufgeklappten Tag (#290): Zurueck fuehrt ueber die Typ-Liste
                         // in diesen Tab (returnToTab = der gewaehlte Tab), wie aus dem Hue-Tab.

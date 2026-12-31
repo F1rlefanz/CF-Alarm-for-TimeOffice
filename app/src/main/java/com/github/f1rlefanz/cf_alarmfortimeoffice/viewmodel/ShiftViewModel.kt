@@ -407,7 +407,7 @@ class ShiftViewModel @Inject constructor(
 
     /**
      * Die Quellen der TAGESBAENDER des Bereichs „Wecker“ (Umbau #289; gerechnet wird in `tagesleiste/Tagesbaender.kt`,
-     * #285): dieselben Quellen wie [tagesleisteQuellen] (Typen, Spannen, Licht, Tageslicht) PLUS der Alarm-Bestand und
+     * #285): dieselben Quellen wie [tagesleisteQuellen] (Typen, Licht, Tageslicht) PLUS der Alarm-Bestand, die Spannen (eigener Lesepfad, [spannenFuerBaender]) und
      * die Vorgabe-Farbwaerme. Gelesen wird nur, solange der Bereich sichtbar ist (`WhileSubscribed`, der Tab sammelt
      * erst beim Anzeigen) - es gibt keinen eigenen Ladeweg fuer Kalenderdaten.
      *

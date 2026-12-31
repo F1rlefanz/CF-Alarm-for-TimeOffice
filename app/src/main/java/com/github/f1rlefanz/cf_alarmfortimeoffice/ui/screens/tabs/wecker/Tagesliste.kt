@@ -311,6 +311,7 @@ private fun TagesbandKopfZeile(tag: WeckerTag, heute: LocalDate, kopf: Tagesband
         Column(modifier = Modifier.weight(1f)) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL),
+                verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_EXTRA_SMALL),
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -320,6 +321,11 @@ private fun TagesbandKopfZeile(tag: WeckerTag, heute: LocalDate, kopf: Tagesband
                 )
                 relativerTag(tag.datum, heute)?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // #142: laut Kalender krank (auch zusaetzlich zur eigenen Freigabe) - die Website nennt dieses Etikett
+                // an der Karte; der Name sagt nur „Dienst fällt aus“, nicht WOHER die Freigabe kommt.
+                if (tag.freigabe == FreigabeArt.KALENDER || tag.freigabe == FreigabeArt.BEIDE) {
+                    Etikett(KRANK_KALENDER_ETIKETT, EtikettTon.GEDAEMPFT)
                 }
             }
             kopf.name?.let {

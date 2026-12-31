@@ -37,7 +37,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfenesEditorFo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.wirdAngezeigtIn
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeite
-import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.vorgangUndWarte
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeiteLogik
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tageslicht.OrtFuerTageslichtRoute
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.BatteryOptimizationHelper
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -500,11 +500,27 @@ fun MainScreen(
                     EigenerWeckerSeite(
                         weckerId = state.weckerId,
                         zustand = eigeneWeckerState,
-                        onSpeichern = { wecker ->
-                            vorgangUndWarte(eigeneWeckerViewModel.uiState) { eigeneWeckerViewModel.aendern(wecker) }
+                        // Im Scope von MainScreen, nicht im Formular: beim Loeschen verlaesst das Formular die
+                        // Komposition, sobald der Wecker aus der Liste ist, und sein Scope waere schon tot.
+                        onSpeichern = { gespeichert, entwurf ->
+                            coroutineScope.launch {
+                                val ausgang = EigenerWeckerSeiteLogik.speichern(
+                                    gespeichert, entwurf, eigeneWeckerViewModel.uiState, eigeneWeckerViewModel::aendern
+                                )
+                                if (EigenerWeckerSeiteLogik.verlaesstSeite(ausgang)) {
+                                    navigationViewModel.navigateBackNachSpeichern(state)
+                                }
+                            }
                         },
                         onLoeschen = { id ->
-                            vorgangUndWarte(eigeneWeckerViewModel.uiState) { eigeneWeckerViewModel.loeschen(id) }
+                            coroutineScope.launch {
+                                val ausgang = EigenerWeckerSeiteLogik.loeschen(
+                                    id, eigeneWeckerViewModel.uiState, eigeneWeckerViewModel::loeschen
+                                )
+                                if (EigenerWeckerSeiteLogik.verlaesstSeite(ausgang)) {
+                                    navigationViewModel.navigateBackNachSpeichern(state)
+                                }
+                            }
                         },
                         onMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
                         onZurueck = { navigationViewModel.navigateBackNachSpeichern(state) }

@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -56,7 +55,6 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerListe
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerUiState
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -251,6 +249,16 @@ internal object EigenerWeckerSeiteLogik {
     fun titel(stand: SeitenStand): String =
         (stand as? SeitenStand.Da)?.wecker?.name?.ifBlank { null } ?: EigenerWeckerSeiteTexte.TITEL_OHNE_NAMEN
 
+    /** Nur ein gelungener Vorgang verlaesst die Seite; ein Fehler steht auf ihr, ein abgewiesener Aufruf aendert nichts. */
+    fun verlaesstSeite(ausgang: SeitenAusgang): Boolean = ausgang is SeitenAusgang.Erledigt
+
+    /** „Löschen“: [loesche] ist `EigeneWeckerViewModel.loeschen`; wartet das Ende des Vorgangs ab. */
+    suspend fun loeschen(
+        weckerId: String,
+        zustand: StateFlow<EigeneWeckerUiState>,
+        loesche: (String) -> Boolean
+    ): SeitenAusgang = vorgangUndWarte(zustand) { loesche(weckerId) }
+
     /** „Speichern“: `aendern` bekommt den Entwurf, angewendet auf den [gespeichert]en Wecker. */
     suspend fun speichern(
         gespeichert: EigenerWecker,
@@ -265,14 +273,16 @@ internal object EigenerWeckerSeiteLogik {
  * [onZurueck], auch vom `BackHandler` in `MainScreen`); der `BackHandler` hier GATET nur und fragt bei
  * ungespeicherten Aenderungen, er bestimmt nie das Ziel.
  *
- * @param onSpeichern / [onLoeschen] starten den Vorgang und warten sein Ende ab ([SeitenAusgang]).
+ * @param onSpeichern / [onLoeschen] melden nur, WAS gemacht werden soll (nicht suspendierend). Den Vorgang startet,
+ *   wartet ab und navigiert der Aufrufer (`MainScreen`, in seinem Scope): beim Loeschen verschwindet der Wecker aus
+ *   der Liste, das Formular verlaesst die Komposition, und ein Scope DARIN waere zu diesem Zeitpunkt schon tot.
  */
 @Composable
 internal fun EigenerWeckerSeite(
     weckerId: String,
     zustand: EigeneWeckerUiState,
-    onSpeichern: suspend (EigenerWecker) -> SeitenAusgang,
-    onLoeschen: suspend (String) -> SeitenAusgang,
+    onSpeichern: (gespeichert: EigenerWecker, entwurf: EigenerWeckerEntwurf) -> Unit,
+    onLoeschen: (weckerId: String) -> Unit,
     onMeldungGesehen: () -> Unit,
     onZurueck: () -> Unit
 ) {
@@ -321,8 +331,8 @@ internal fun EigenerWeckerSeite(
 private fun EigenerWeckerFormular(
     gespeichert: EigenerWecker,
     zustand: EigeneWeckerUiState,
-    onSpeichern: suspend (EigenerWecker) -> SeitenAusgang,
-    onLoeschen: suspend (String) -> SeitenAusgang,
+    onSpeichern: (gespeichert: EigenerWecker, entwurf: EigenerWeckerEntwurf) -> Unit,
+    onLoeschen: (weckerId: String) -> Unit,
     onMeldungGesehen: () -> Unit,
     onZurueck: () -> Unit
 ) {
@@ -334,7 +344,6 @@ private fun EigenerWeckerFormular(
     var entwurf by rememberSaveable(stateSaver = EigenerWeckerEntwurf.Saver) { mutableStateOf(ausgang) }
     var rueckfrageOffen by rememberSaveable { mutableStateOf(false) }
     var loeschenOffen by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     val geaendert = EigenerWeckerSeiteLogik.hatAenderungen(ausgang, entwurf)
     val zurueck: () -> Unit = { if (geaendert) rueckfrageOffen = true else onZurueck() }
@@ -417,19 +426,7 @@ private fun EigenerWeckerFormular(
             ) {
                 CompactButton(
                     text = EigenerWeckerSeiteTexte.SPEICHERN,
-                    onClick = {
-                        scope.launch {
-                            when (val ausgangDesVorgangs = onSpeichern(entwurf.anwenden(gespeichert))) {
-                                is SeitenAusgang.Erledigt -> {
-                                    Logger.d(LogTags.UI, "Seite Eigener Wecker: ${gespeichert.id} gespeichert -> zurueck")
-                                    onZurueck()
-                                }
-                                SeitenAusgang.Abgewiesen -> Unit
-                                is SeitenAusgang.Fehler ->
-                                    Logger.w(LogTags.UI, "Seite Eigener Wecker: Speichern von ${gespeichert.id} abgelehnt (${ausgangDesVorgangs.meldung})")
-                            }
-                        }
-                    },
+                    onClick = { onSpeichern(gespeichert, entwurf) },
                     // Nichts zu speichern, solange nichts geaendert ist; wiederkehrend ohne Wochentag nie.
                     enabled = geaendert && EigenerWeckerSeiteLogik.speicherbar(entwurf) && !zustand.vorgangLaeuft
                 )
@@ -464,10 +461,7 @@ private fun EigenerWeckerFormular(
             confirmButton = {
                 TextButton(onClick = {
                     loeschenOffen = false
-                    scope.launch {
-                        // Nach Erfolg zurueck in den Bereich Wecker; ein Fehler steht auf der Seite.
-                        if (onLoeschen(gespeichert.id) is SeitenAusgang.Erledigt) onZurueck()
-                    }
+                    onLoeschen(gespeichert.id)
                 }) { Text(EigeneWeckerTexte.LOESCHEN) }
             },
             dismissButton = {

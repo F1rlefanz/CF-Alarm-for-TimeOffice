@@ -189,6 +189,32 @@ class EigenerWeckerSeiteTest {
     }
 
     @Test
+    fun `nur ein gelungener Vorgang verlaesst die Seite - ein Fehler und ein abgewiesener Aufruf halten sie`() {
+        assertTrue(EigenerWeckerSeiteLogik.verlaesstSeite(SeitenAusgang.Erledigt(hinweis = null)))
+        assertTrue(EigenerWeckerSeiteLogik.verlaesstSeite(SeitenAusgang.Erledigt(hinweis = "gestellt, sobald die Pause endet")))
+        assertFalse(EigenerWeckerSeiteLogik.verlaesstSeite(SeitenAusgang.Fehler("kaputt")))
+        assertFalse(EigenerWeckerSeiteLogik.verlaesstSeite(SeitenAusgang.Abgewiesen))
+    }
+
+    @Test
+    fun `Loeschen ruft loeschen mit der Kennung und wartet das Ende ab`() = runTest {
+        val zustand = MutableStateFlow(EigeneWeckerUiState())
+        var gesehen: String? = null
+
+        val ergebnis = EigenerWeckerSeiteLogik.loeschen(id, zustand) { weckerId ->
+            gesehen = weckerId
+            zustand.value = zustand.value.copy(vorgangLaeuft = true)
+            launch { zustand.value = zustand.value.copy(vorgangLaeuft = false, fehler = "nicht geloescht") }
+            true
+        }
+
+        assertEquals(id, gesehen)
+        assertEquals(SeitenAusgang.Fehler("nicht geloescht"), ergebnis)
+        assertFalse(EigenerWeckerSeiteLogik.verlaesstSeite(ergebnis))
+        assertEquals(SeitenAusgang.Abgewiesen, EigenerWeckerSeiteLogik.loeschen(id, zustand) { false })
+    }
+
+    @Test
     fun `ein unveraenderter Entwurf ist keine Aenderung - wiederkehrend ohne Wochentag ist nicht speicherbar`() {
         val gespeichert = wecker()
         val entwurf = EigenerWeckerEntwurf.aus(gespeichert, jetzt)

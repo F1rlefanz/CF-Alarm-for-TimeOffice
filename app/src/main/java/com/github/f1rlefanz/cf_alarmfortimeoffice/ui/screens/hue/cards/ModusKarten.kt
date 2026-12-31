@@ -105,6 +105,8 @@ internal fun SonnenaufgangCard(
     showValidationErrors: Boolean,
     unresolvedTargets: List<UnresolvedRuleTarget>,
     sunrise: SunriseConfig,
+    // Ohne Default (Anzeigepfad): am eigenen Wecker gibt es keine Rampe VOR dem Wecker (#313), der Aufrufer sagt es.
+    vorabRampeMoeglich: Boolean,
     onDurationChange: (Int) -> Unit,
     onStartKelvinChange: (Int) -> Unit,
     onEndKelvinChange: (Int) -> Unit,
@@ -132,6 +134,7 @@ internal fun SonnenaufgangCard(
             endKelvin = sunrise.endKelvin,
             endBrightness = sunrise.endBrightness,
             startBeforeAlarm = sunrise.startBeforeAlarm,
+            vorabRampeMoeglich = vorabRampeMoeglich,
             onDurationChange = onDurationChange,
             onStartKelvinChange = onStartKelvinChange,
             onEndKelvinChange = onEndKelvinChange,

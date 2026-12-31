@@ -42,6 +42,9 @@ internal fun SonnenaufgangInhalt(
     endKelvin: Int,
     endBrightness: Int,
     startBeforeAlarm: Boolean,
+    // Ohne Default: wo keine Rampe VOR dem Wecker moeglich ist (eigener Wecker, #313), entfaellt die Wahl des
+    // Zeitpunkts, und der Hinweis nennt immer die Weckzeit.
+    vorabRampeMoeglich: Boolean,
     onDurationChange: (Int) -> Unit,
     onStartKelvinChange: (Int) -> Unit,
     onEndKelvinChange: (Int) -> Unit,
@@ -110,21 +113,23 @@ internal fun SonnenaufgangInhalt(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Text(stringResource(R.string.hue_sunrise_when), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = startBeforeAlarm,
-                onClick = { onStartBeforeAlarmChange(true) },
-                label = { Text(stringResource(R.string.hue_sunrise_before_alarm)) }
-            )
-            FilterChip(
-                selected = !startBeforeAlarm,
-                onClick = { onStartBeforeAlarmChange(false) },
-                label = { Text(stringResource(R.string.hue_sunrise_at_alarm)) }
-            )
+        if (vorabRampeMoeglich) {
+            Text(stringResource(R.string.hue_sunrise_when), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = startBeforeAlarm,
+                    onClick = { onStartBeforeAlarmChange(true) },
+                    label = { Text(stringResource(R.string.hue_sunrise_before_alarm)) }
+                )
+                FilterChip(
+                    selected = !startBeforeAlarm,
+                    onClick = { onStartBeforeAlarmChange(false) },
+                    label = { Text(stringResource(R.string.hue_sunrise_at_alarm)) }
+                )
+            }
         }
         Text(
-            if (startBeforeAlarm) {
+            if (vorabRampeMoeglich && startBeforeAlarm) {
                 pluralStringResource(R.plurals.hue_sunrise_before_hint, durationMinutes, durationMinutes)
             } else {
                 stringResource(R.string.hue_sunrise_at_hint)

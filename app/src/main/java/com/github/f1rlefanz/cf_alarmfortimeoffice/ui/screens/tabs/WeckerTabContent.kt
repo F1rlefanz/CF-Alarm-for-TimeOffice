@@ -41,6 +41,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.DienstF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KlangKarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.KopfKarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.ListenUeberschrift
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.EigeneWeckerKarteInhalt
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.MANUELLER_WECKER_KNOPF
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.RundKnopf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.TagKarte
@@ -62,6 +63,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.theme.warning
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.theme.SpacingConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmSkipUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmUiState
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.SchichtWirkung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.ShiftUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.TagFreigabeUiState
@@ -168,7 +170,15 @@ fun WeckerTabContent(
     /** Der runde Knopf der Karte „Manueller Wecker“: dasselbe Blatt wie „Manueller Alarm“ der Übersicht. */
     onManuellerWecker: () -> Unit,
     /**
-     * „Typ „<Name>“ einstellen“ im aufgeklappten Tag (#290): die Typ-Seite dieses Typs. Zurück führt über die Typ-Liste
+     * Die eigenen Wecker (#295): die Liste in der Karte „Manueller Wecker“. Bewusst OHNE Default (Anzeigepfad): ein
+     * vergessener Aufrufer zeigte still „keine eigenen Wecker“ - auch bei unlesbarem Bestand.
+     */
+    eigeneWecker: EigeneWeckerUiState,
+    onEigenerWeckerAktiv: (id: String, aktiv: Boolean) -> Unit,
+    onEigenerWeckerLoeschen: (id: String) -> Unit,
+    onEigeneMeldungGesehen: () -> Unit,
+    /**
+     * „Typ „<Name>“ einstellen" im aufgeklappten Tag (#290): die Typ-Seite dieses Typs. Zurück führt über die Typ-Liste
      * in diesen Bereich (`returnToTab`, wie aus dem Hue-Bereich).
      */
     onShowTypSeite: (typId: String) -> Unit,
@@ -321,7 +331,14 @@ fun WeckerTabContent(
                                 onClick = onManuellerWecker
                             )
                         }
-                    )
+                    ) {
+                        EigeneWeckerKarteInhalt(
+                            zustand = eigeneWecker,
+                            onAktiv = onEigenerWeckerAktiv,
+                            onLoeschen = onEigenerWeckerLoeschen,
+                            onMeldungGesehen = onEigeneMeldungGesehen
+                        )
+                    }
                     WeckerBereich.DIENST_FAELLT_AUS -> KopfKarte(
                         bereich = bereich,
                         bedienung = {

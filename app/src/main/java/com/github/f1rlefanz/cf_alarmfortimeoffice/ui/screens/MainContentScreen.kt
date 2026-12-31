@@ -52,6 +52,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.MainTab
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.ManualAlarmCard
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.AnlegeAusgang
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.anlegenUndWarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.navigation.MAIN_TAB_ZIELE
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.hilfe.HilfeKnopf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.hilfe.NeuigkeitenNachUpdate
@@ -65,6 +67,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.weckerW
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AuthViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.CalendarViewModel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.HueViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.MasterPauseViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.text.UIText
@@ -134,6 +137,16 @@ fun MainContentScreen(
     // stateIn(WhileSubscribed(5_000)) auf den DataStore.
     val masterPauseViewModel: MasterPauseViewModel = hiltViewModel()
     val masterPausePaused by masterPauseViewModel.paused.collectAsStateWithLifecycle()
+
+    // Die EIGENEN Wecker (#295): EINE Instanz fuer die Liste im Bereich Wecker und das Blatt „Ohne Schicht“.
+    val eigeneWeckerViewModel: EigeneWeckerViewModel = hiltViewModel()
+    val eigeneWeckerState by eigeneWeckerViewModel.uiState.collectAsStateWithLifecycle()
+    // Ueberlebt das Schliessen des Blatts: die Meldung „gestellt“ kommt, nachdem es zu ist.
+    val weckerScope = rememberCoroutineScope()
+    // Die Liste liest beim Oeffnen des Bereichs neu: ein Import oder ein spaeter unlesbarer Bestand bliebe sonst unsichtbar.
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == MainTab.WECKER) eigeneWeckerViewModel.laden()
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -390,6 +403,10 @@ fun MainContentScreen(
                         onProbeStopp = alarmViewModel::probehoerenStoppen,
                         // Dasselbe Blatt wie der Knopf der Uebersicht (der bleibt bis Etappe 7).
                         onManuellerWecker = { showManualAlarmSheet = true },
+                        eigeneWecker = eigeneWeckerState,
+                        onEigenerWeckerAktiv = { id, aktiv -> eigeneWeckerViewModel.aktivSetzen(id, aktiv) },
+                        onEigenerWeckerLoeschen = { id -> eigeneWeckerViewModel.loeschen(id) },
+                        onEigeneMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
                         // „Typ „<Name>“ einstellen“ im aufgeklappten Tag (#290): Zurueck fuehrt ueber die Typ-Liste
                         // in diesen Tab (returnToTab = der gewaehlte Tab), wie aus dem Hue-Tab.
                         onShowTypSeite = onShowTypSeite,
@@ -456,7 +473,21 @@ fun MainContentScreen(
                 onNavigateToSettings = {
                     showManualAlarmSheet = false
                     onShowShiftConfig()
-                }
+                },
+                eigeneWecker = eigeneWeckerState,
+                onEigenerWeckerAnlegen = { wecker ->
+                    weckerScope.launch {
+                        // Das Blatt bleibt offen, bis der Vorgang endet; ein Fehler steht darin (EigeneWeckerUiState.fehler).
+                        val ausgang = anlegenUndWarte(
+                            eigeneWeckerViewModel.uiState, wecker, eigeneWeckerViewModel::anlegen
+                        )
+                        if (ausgang is AnlegeAusgang.Gestellt) {
+                            showManualAlarmSheet = false
+                            snackbarHostState.showSnackbar(ausgang.meldung)
+                        }
+                    }
+                },
+                onEigeneMeldungGesehen = eigeneWeckerViewModel::meldungGesehen
             )
         }
     }

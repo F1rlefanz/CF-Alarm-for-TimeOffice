@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -52,6 +53,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.MainTab
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.ManualAlarmCard
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.AnlegeAusgang
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.anlegenUndWarte
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.navigation.MAIN_TAB_ZIELE
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.hilfe.HilfeKnopf
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.hilfe.NeuigkeitenNachUpdate
@@ -65,6 +68,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker.weckerW
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AuthViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.CalendarViewModel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.HueViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.MasterPauseViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.text.UIText
@@ -102,6 +106,8 @@ fun MainContentScreen(
     onShowCalendarSelection: () -> Unit,
     onShowEventList: () -> Unit,
     onShowTypSeite: (String) -> Unit,
+    onShowOhneEintragSeite: () -> Unit,
+    onShowEigenerWecker: (String) -> Unit,
     onShowHueSettings: () -> Unit,
     onShowDndSettings: () -> Unit,
     onShowOrtFuerTageslicht: () -> Unit
@@ -134,11 +140,22 @@ fun MainContentScreen(
     val masterPauseViewModel: MasterPauseViewModel = hiltViewModel()
     val masterPausePaused by masterPauseViewModel.paused.collectAsStateWithLifecycle()
 
+    // Die EIGENEN Wecker (#295): EINE Instanz fuer die Liste im Bereich Wecker und das Blatt „Ohne Schicht“.
+    val eigeneWeckerViewModel: EigeneWeckerViewModel = hiltViewModel()
+    val eigeneWeckerState by eigeneWeckerViewModel.uiState.collectAsStateWithLifecycle()
+    // Ueberlebt das Schliessen des Blatts: die Meldung „gestellt“ kommt, nachdem es zu ist.
+    val weckerScope = rememberCoroutineScope()
+    // Die Liste liest beim Oeffnen des Bereichs neu: ein Import oder ein spaeter unlesbarer Bestand bliebe sonst unsichtbar.
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == MainTab.WECKER) eigeneWeckerViewModel.laden()
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Manueller Alarm ist die Ausnahme, nicht der Normalfall -> aus der Home-Hauptflaeche in ein
     // per FAB geoeffnetes Bottom-Sheet ausgelagert (Home bleibt auf die Uebersicht fokussiert).
-    var showManualAlarmSheet by remember { mutableStateOf(false) }
+    // rememberSaveable (#295): Drehen, Dunkelmodus und Schriftgroesse schliessen das Blatt sonst unter dem Formular „Ohne Schicht“.
+    var showManualAlarmSheet by rememberSaveable { mutableStateOf(false) }
 
     // FEHLER-SICHTBARKEIT: Lade-/Sync-Fehler der Kern-Pipeline nicht mehr still verschlucken -
     // in einer Wecker-App darf der Nutzer einen Leerzustand nicht faelschlich fuer die Wahrheit
@@ -338,13 +355,18 @@ fun MainContentScreen(
                     val wirkungen = remember(definitionen, schichtFolgen) {
                         weckerWirkungen(definitionen, schichtFolgen)
                     }
+                    // Nur hier gesammelt: der Tab ist nur im Vordergrund komponiert, die Quellen werden also nur
+                    // gelesen, solange der Bereich sichtbar ist.
+                    val tagesbandQuellen by shiftViewModel.tagesbandQuellen.collectAsStateWithLifecycle()
                     WeckerTabContent(
                         shiftState = shiftState,
                         alarmState = alarmState,
                         skipState = skipState,
                         tagFreigabeState = tagFreigabeState,
                         wirkungen = wirkungen,
+                        tagesbandQuellen = tagesbandQuellen,
                         vorausschauTage = calendarState.vorausschauTage,
+                        kalenderEintraege = calendarState.events,
                         snoozeMinutes = snoozeMinutes,
                         wecktonAnstieg = wecktonAnstieg,
                         probeZustand = probeZustand,
@@ -366,7 +388,6 @@ fun MainContentScreen(
                                 calendarViewModel.refreshData(forceRefresh = true)
                             }
                         },
-                        onTagFreigeben = alarmViewModel::tagFreigeben,
                         onZeitraumFreigeben = alarmViewModel::zeitraumFreigeben,
                         // Wie bei „Doch wecken“: der Bestand muss neu aus dem Kalender aufgebaut
                         // werden, denn „Dienst fällt aus“ hat die Wecker dieses Tages geloescht.
@@ -382,7 +403,18 @@ fun MainContentScreen(
                         onAnstiegSekundenChange = alarmViewModel::setAnstiegSekunden,
                         onAnstiegStartProzentChange = alarmViewModel::setAnstiegStartProzent,
                         onProbeStart = alarmViewModel::probehoerenStarten,
-                        onProbeStopp = alarmViewModel::probehoerenStoppen
+                        onProbeStopp = alarmViewModel::probehoerenStoppen,
+                        // Dasselbe Blatt wie der Knopf der Uebersicht (der bleibt bis Etappe 7).
+                        onManuellerWecker = { showManualAlarmSheet = true },
+                        eigeneWecker = eigeneWeckerState,
+                        onEigenerWeckerAktiv = { id, aktiv -> eigeneWeckerViewModel.aktivSetzen(id, aktiv) },
+                        onEigenerWeckerLoeschen = { id -> eigeneWeckerViewModel.loeschen(id) },
+                        onEigenerWeckerOeffnen = onShowEigenerWecker,
+                        onEigeneMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
+                        // „Typ „<Name>“ einstellen“ im aufgeklappten Tag (#290): Zurueck fuehrt ueber die Typ-Liste
+                        // in diesen Tab (returnToTab = der gewaehlte Tab), wie aus dem Hue-Tab.
+                        onShowTypSeite = onShowTypSeite,
+                        onShowOhneEintragSeite = onShowOhneEintragSeite
                     )
                 }
                 MainTab.STATUS -> {
@@ -428,7 +460,8 @@ fun MainContentScreen(
     // Onboarding-Gates, damit es die Einrichtung nicht unterbricht.
     NeuigkeitenNachUpdate()
 
-    // Bottom-Sheet fuer den manuellen Alarm (per FAB im Home-Tab geoeffnet).
+    // Bottom-Sheet fuer den manuellen Alarm (per FAB im Home-Tab bzw. per Karte „Manueller Wecker“
+    // im Bereich Wecker geoeffnet).
     if (showManualAlarmSheet) {
         ModalBottomSheet(
             onDismissRequest = { showManualAlarmSheet = false },
@@ -444,7 +477,21 @@ fun MainContentScreen(
                 onNavigateToSettings = {
                     showManualAlarmSheet = false
                     onShowShiftConfig()
-                }
+                },
+                eigeneWecker = eigeneWeckerState,
+                onEigenerWeckerAnlegen = { wecker ->
+                    weckerScope.launch {
+                        // Das Blatt bleibt offen, bis der Vorgang endet; ein Fehler steht darin (EigeneWeckerUiState.fehler).
+                        val ausgang = anlegenUndWarte(
+                            eigeneWeckerViewModel.uiState, wecker, eigeneWeckerViewModel::anlegen
+                        )
+                        if (ausgang is AnlegeAusgang.Gestellt) {
+                            showManualAlarmSheet = false
+                            snackbarHostState.showSnackbar(ausgang.meldung)
+                        }
+                    }
+                },
+                onEigeneMeldungGesehen = eigeneWeckerViewModel::meldungGesehen
             )
         }
     }

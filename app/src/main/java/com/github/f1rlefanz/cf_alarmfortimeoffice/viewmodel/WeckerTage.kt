@@ -1,14 +1,25 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel
 
 import android.content.Context
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.SHIFT_ID_PRAEFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.reinerSchichtname
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.trifftUebersprungenenWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmManagerService
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.LichtQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Quelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Tagesband
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.TagesbandEingabe
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.baender
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.inKalendertage
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tageslicht.TageslichtStand
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import java.time.Instant
@@ -75,6 +86,18 @@ data class TagesSchicht(
     val ende: Long
 )
 
+/**
+ * Das ANZEIGE-Prädikat „von dir gestellt“ (Umbau Etappe 6, #295): ein manueller Wecker (`manual_`)
+ * UND jedes Vorkommen eines eigenen Weckers (`eigen_`, [SHIFT_ID_PRAEFIX]). Beide haben keinen Termin
+ * im Kalender; Gate und Backstop der Freigabe nehmen sie deshalb aus. Gilt damit auch für
+ * `entfaelltDurchFreigabe` - ein `eigen_`-Vorkommen am freigegebenen Tag klingelt weiter.
+ *
+ * **Nur Anzeige.** `AlarmSkipUseCase.isManualAlarm` und der Skip-Schnappschuss bleiben bei `manual_`
+ * (Festlegung des Betreuers): ein eigener Wecker braucht keinen Schnappschuss, er steht im Store.
+ */
+internal fun istVonDirGestellt(alarm: AlarmInfo): Boolean =
+    AlarmSkipUseCase.isManualAlarm(alarm) || alarm.shiftId.startsWith(SHIFT_ID_PRAEFIX)
+
 sealed interface WeckerEintrag {
     val triggerTime: Long
 
@@ -84,7 +107,7 @@ sealed interface WeckerEintrag {
         val uhrzeit: LocalTime,
         /** Stille Schicht: der Eintrag ist nur Zeitanker, er klingelt nicht („kein Ton“). */
         val still: Boolean,
-        /** Von Hand gestellt (`AlarmSkipUseCase.isManualAlarm`) - „von dir gestellt“. */
+        /** Von dir gestellt ([istVonDirGestellt]: manueller ODER eigener Wecker) - „von dir gestellt“. */
         val manuell: Boolean,
         /** DER naechste klingelnde Wecker, dieselbe Auswahl wie das Ziel von `skipNextAlarm`. */
         val naechster: Boolean,
@@ -176,7 +199,13 @@ data class SchichtWirkung(
 data class SkipLage(
     val aktiv: Boolean,
     val alarmId: Int?,
-    val weckzeitpunkt: Long?
+    val weckzeitpunkt: Long?,
+    /**
+     * Der uebersprungene Wecker hatte keinen Termin (`AlarmSkipState.uebersprungenerOhneTermin`,
+     * #309). Dann trifft der Weckzeitpunkt keinen Kalender-Wecker derselben Minute: Gate und
+     * Backstop stellen ihn, also zeigt ihn die Liste auch als „Weckt“.
+     */
+    val ohneTermin: Boolean = false
 ) {
     /**
      * Belegt der Skip noch den einen Skip-Platz? Ja, solange sein Weckzeitpunkt aussteht - und
@@ -258,11 +287,13 @@ internal fun baueWeckerTage(
     val skipZeit = skip.weckzeitpunkt?.takeIf { skip.aktiv && it > jetzt }
 
     // Der uebersprungene Eintrag ist normalerweise geloescht; liegt er doch noch da (id) oder kam
-    // er unter neuer Kennung zurueck (gleicher Weckzeitpunkt - derselbe Anker wie Gate und
-    // Backstop), darf er nicht zusaetzlich als „Weckt“ erscheinen.
+    // er unter neuer Kennung zurueck (gleicher Weckzeitpunkt), darf er nicht zusaetzlich als
+    // „Weckt“ erscheinen. DIESELBE Regel wie Gate und Backstop (trifftUebersprungenenWecker): der
+    // Weckzeitpunkt trifft nur Wecker MIT Termin, und nur, wenn auch der uebersprungene einen
+    // hatte (#309). Sonst zeigte die Liste eine klingelnde Schicht als „weckt diesmal nicht“.
     val anstehend = alarme.filter { alarm ->
         alarm.triggerTime > jetzt &&
-            !(skip.aktiv && (alarm.id == skip.alarmId || alarm.triggerTime == skipZeit))
+            !(skip.aktiv && trifftUebersprungenenWecker(skip.alarmId, skipZeit, skip.ohneTermin, alarm))
     }
     val naechster = AlarmSkipUseCase.naechsterKlingelnderWecker(anstehend, jetzt)
     val freiAbHeute = freigaben.alle.filterTo(HashSet()) { !it.isBefore(heute) }
@@ -270,7 +301,7 @@ internal fun baueWeckerTage(
     val eintraegeJeTag = HashMap<LocalDate, MutableList<WeckerEintrag>>()
     for (alarm in anstehend) {
         val tag = tagVon(alarm.triggerTime, zone)
-        val manuell = AlarmSkipUseCase.isManualAlarm(alarm)
+        val manuell = istVonDirGestellt(alarm)
         val istNaechster = naechster != null && alarm.id == naechster.id &&
             alarm.triggerTime == naechster.triggerTime
         eintraegeJeTag.getOrPut(tag) { mutableListOf() } += WeckerEintrag.Wecker(
@@ -421,3 +452,57 @@ private fun tagVon(millis: Long, zone: ZoneId): LocalDate =
 
 private fun uhrzeitVon(millis: Long, zone: ZoneId): LocalTime =
     Instant.ofEpochMilli(millis).atZone(zone).toLocalTime().withSecond(0).withNano(0)
+
+/**
+ * Die gelesenen Quellen der Tagesbaender (Umbau #289), je Quelle gelesen oder [Quelle.Unbekannt] -
+ * `ShiftViewModel.tagesbandQuellen`. Die Freigaben und die geklingelten Weckzeiten kommen erst beim
+ * Zusammenbau ([alsEingabe]) dazu: die Liste kennt beide ohnehin.
+ *
+ * [eigeneWecker] (#311) ist bewusst OHNE Default, anders als `TagesbandEingabe.eigeneWecker`: ein
+ * vergessenes Argument hiesse still „keine eigenen Wecker“, und die Baender zeigten ihr Dimmen nicht.
+ * Unlesbar ([Quelle.Unbekannt]) heisst „Dimmen und Nicht stoeren nicht lesbar“, nie „leer“.
+ */
+data class TagesbandQuellen(
+    val typen: Quelle<ShiftConfig>,
+    val spannen: Quelle<List<ShiftSpan>>,
+    val wecker: Quelle<List<AlarmInfo>>,
+    val licht: Quelle<LichtQuelle>,
+    val tageslicht: TageslichtStand,
+    val vorgabeWaerme: Int,
+    val eigeneWecker: Quelle<List<EigenerWecker>>
+) {
+    /**
+     * @param freieTage dieselbe Vereinigung wie die der Liste (`TagFreigabeUiState.quellen.alle`) - Band und
+     *   Liste lesen EINE Menge, nicht zwei.
+     * @param geklingelteWeckzeiten `GeklingelteWeckzeiten.lies()`.
+     */
+    fun alsEingabe(zone: ZoneId, freieTage: Set<LocalDate>, geklingelteWeckzeiten: List<Long>) = TagesbandEingabe(
+        typen = typen,
+        spannen = spannen,
+        wecker = wecker,
+        licht = licht,
+        zone = zone,
+        freieTage = freieTage,
+        geklingelteWeckzeiten = geklingelteWeckzeiten,
+        tageslicht = tageslicht,
+        vorgabeWaerme = vorgabeWaerme,
+        eigeneWecker = eigeneWecker
+    )
+}
+
+/**
+ * Die Tagesbaender fuer genau die [tage] der Liste: EIN fortlaufender Lauf ueber [erster Tag 00:00, letzter
+ * Tag 24:00) (`baender`), geschnitten in Kalendertage (`inKalendertage`) - nicht je Tag gerechnet, denn ein
+ * Fenster vom Vorabend und der Konflikt zweier Naechte brauchen die Nachbartage. Tage dazwischen, die die
+ * Liste nicht zeigt, werden mitgerechnet und verworfen.
+ *
+ * Rein; die Tagesmenge bestimmt die Liste ([baueWeckerTage]), nicht diese Funktion.
+ */
+internal fun baenderFuerTage(tage: List<LocalDate>, eingabe: TagesbandEingabe): Map<LocalDate, Tagesband> {
+    if (tage.isEmpty()) return emptyMap()
+    val zone = eingabe.zone
+    val von = tage.min().atStartOfDay(zone).toInstant().toEpochMilli()
+    val bis = tage.max().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val jeTag = inKalendertage(baender(eingabe, von, bis)).associateBy { it.datum }
+    return tage.mapNotNull { datum -> jeTag[datum]?.let { datum to it } }.toMap()
+}

@@ -1,5 +1,7 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel
 
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
 import java.time.ZoneId
 import java.time.LocalDate
 import java.time.Instant
@@ -22,7 +24,9 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.error.ErrorHandler
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.repository.interfaces.IHueConfigRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.HueRuleUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.TypLichtQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.CalendarEvent
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragEinstellungen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragWahl
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.SchichttypEinordnen
@@ -59,6 +63,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -293,7 +298,22 @@ class ShiftViewModel @Inject constructor(
      * oben - angefasst erst beim Abo. Dagger liefert immer den vollen Konstruktor; der Default erspart
      * nur den Tests den Parameter (wie `HueRuleUseCase`) und heisst: kein Ort, keine Einschraenkung.
      */
-    private val tageslichtQuelle: dagger.Lazy<TageslichtQuelle> = dagger.Lazy { TageslichtQuelle.OHNE }
+    private val tageslichtQuelle: dagger.Lazy<TageslichtQuelle> = dagger.Lazy { TageslichtQuelle.OHNE },
+    /**
+     * #292 (aus #291, Frage 2): „Automatische Alarme“ an stellt die eigenen Wecker sofort - auch
+     * ohne vollstaendige Eventliste, sonst stuenden sie offline bis zur naechsten 6h-Wartung. Der
+     * Default [EigeneWeckerAbgleicher.KEINER] erspart den Tests, die dieses ViewModel bauen, den
+     * Parameter; Dagger liefert immer den gebundenen Abgleich. Sein Konstruktor fasst nichts an.
+     */
+    private val eigeneWeckerAbgleicher: EigeneWeckerAbgleicher = EigeneWeckerAbgleicher.KEINER,
+    /**
+     * Nur LESEND, fuer [tagesbandQuellen] (#311): die eigenen Wecker, deren Dimm-Fenster und „Nicht
+     * stoeren“ die Tagesbaender mitrechnen. Gelesen wird STRIKT (`lesen()`, ein `Result`) und erst
+     * beim Abo - der Konstruktor von `EigeneWeckerStore` fasst nichts an. `null` gibt es nur fuer
+     * die Tests, die dieses ViewModel bauen (dann: bekannt leer); Dagger liefert immer den Store,
+     * wie bei `DimScheduleUseCase`.
+     */
+    private val eigeneWeckerStore: EigeneWeckerStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShiftUiState())
@@ -401,6 +421,41 @@ class ShiftViewModel @Inject constructor(
         tageslichtStand()
     ) { typen, bridge, spannen, tageslicht ->
         TagesleisteQuellen(typen, lichtQuelle(typen, bridge), spannen, tageslicht)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * Die Quellen der TAGESBAENDER des Bereichs „Wecker“ (Umbau #289; gerechnet wird in `tagesleiste/Tagesbaender.kt`,
+     * #285): dieselben Quellen wie [tagesleisteQuellen] (Typen, Licht, Tageslicht) PLUS der Alarm-Bestand, die Spannen (eigener Lesepfad, [spannenFuerBaender]) und
+     * die Vorgabe-Farbwaerme. Gelesen wird nur, solange der Bereich sichtbar ist (`WhileSubscribed`, der Tab sammelt
+     * erst beim Anzeigen) - es gibt keinen eigenen Ladeweg fuer Kalenderdaten.
+     *
+     * Die Freigaben und die geklingelten Weckzeiten fehlen hier mit Absicht: die Liste kennt beide bereits
+     * (`TagFreigabeUiState.quellen`, `GeklingelteWeckzeiten`), und dieselbe Menge fuer Liste und Band heisst, dass
+     * beide nie auseinanderlaufen koennen.
+     *
+     * Dazu seit #311 die EIGENEN WECKER ([eigeneWeckerQuelle]): ihre Dimm-Fenster und ihr „Nicht stoeren“
+     * rechnet `baender()` ueber dieselbe `TypDimmQuelle` wie der Dimmer. Unlesbar = [Quelle.Unbekannt]
+     * = Dimmen und „Nicht stoeren“ „nicht lesbar“, nie „keine eigenen Wecker“.
+     *
+     * `null` = noch nicht gelesen; ein Lesefehler ist je Quelle [Quelle.Unbekannt] (WARN), nie leer.
+     * MUSS VOR dem `init{}`-Block stehen und NACH [tagesleisteQuellen].
+     */
+    val tagesbandQuellen: StateFlow<TagesbandQuellen?> = combine(
+        tagesleisteQuellen.filterNotNull(),
+        weckerQuelle().fehlerAlsUnbekannt("Wecker-Bestand"),
+        spannenFuerBaender().fehlerAlsUnbekannt("Schichtspannen"),
+        eigeneWeckerQuelle().fehlerAlsUnbekannt("Eigene Wecker"),
+        vorgabeWaerme()
+    ) { leiste, wecker, spannen, eigene, waerme ->
+        TagesbandQuellen(
+            typen = leiste.typen,
+            spannen = spannen,
+            wecker = wecker,
+            licht = leiste.licht,
+            tageslicht = leiste.tageslicht,
+            vorgabeWaerme = waerme,
+            eigeneWecker = eigene
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
@@ -1157,6 +1212,13 @@ class ShiftViewModel @Inject constructor(
                 return
             }
 
+            // Eigene Wecker (#292) haengen an keinem Termin: sie werden hier abgeglichen, VOR den
+            // Abbruechen fuer eine leere oder unvollstaendige Eventliste - sonst stuenden sie nach
+            // „Automatische Alarme“ an offline bis zur naechsten 6h-Wartung nicht. Ist die Liste
+            // vollstaendig, gleicht `syncAlarms()` unten noch einmal ab; das ist idempotent. Der
+            // Abgleich wirft nie (ausser `CancellationException`) und protokolliert sich selbst.
+            eigeneWeckerAbgleicher.abgleichen("Automatik an")
+
             // Events aus dem CalendarStateHolder - aber NUR, wenn sie nachweislich der vollstaendige
             // Bestand sind (dort liegt oft das Lazy-Praefix). Hergang: kalender-datenfluss.md.
             val currentEvents = calendarStateHolder.events.value
@@ -1257,6 +1319,66 @@ class ShiftViewModel @Inject constructor(
         _uiState.map { it.currentShiftConfig }.distinctUntilChanged().map {
             shiftUseCase.getCurrentShiftConfig().alsQuelle("Typ-Einstellungen") { config -> config }
         }
+
+    /**
+     * Der Alarm-Bestand fuer die Tagesbaender: `activeAlarms` loest nur aus, der Wert kommt aus `getAllAlarms()`
+     * (ein `Result`) - scheitert der Aufruf, ist die Quelle [Quelle.Unbekannt]. GRENZE: `getAllAlarms()` liefert bei
+     * einem unlesbaren Bestand `success(leer)`; verraten wuerde es nur `isPersistenceBlocked()` des Repositorys, das
+     * `IAlarmUseCase` nicht anbietet (siehe das Folge-Issue zu #289).
+     */
+    private fun weckerQuelle(): Flow<Quelle<List<AlarmInfo>>> =
+        alarmUseCase.activeAlarms.map {
+            alarmUseCase.getAllAlarms().alsQuelle("Wecker-Bestand") { alarme -> alarme }
+        }
+
+    /**
+     * Die eigenen Wecker fuer die Tagesbaender (#311): `EigeneWeckerStore.lesen()` STRIKT - ein Lesefehler
+     * (vor der Entsperrung, unlesbarer Eintrag) ist [Quelle.Unbekannt], nie die leere Liste, denn „keine
+     * eigenen Wecker“ hiesse „sie dimmen nicht“.
+     *
+     * AUSLOESER sind ZWEI (#317): das Aenderungs-Signal des Stores (`EigeneWeckerStore.aenderungen`, zaehlt
+     * nach jedem erfolgreichen Schreiben ueber den Store) und der Alarm-Bestand (`activeAlarms`). Das Signal
+     * traegt die Aenderung OHNE Bestandswechsel - nur Dimmen, „Nicht stoeren“ oder Licht bei gleicher Weckzeit
+     * auf der Seite „Eigener Wecker“; ohne es sahen die Baender bis zum naechsten Bestandswechsel den alten
+     * Stand. Gelesen wird bei beiden Anlaessen ueber `lesen()`, nie ueber einen Flow auf `dataStore.data`
+     * (Zusage 2 des Stores: vor der ersten Entsperrung nicht anfassen). Jeder Vorgang von `EigeneWeckerUseCase`
+     * schreibt den Store VOR dem Abgleich; ein Vorgang mit Bestandswechsel kann deshalb zweimal lesen -
+     * harmlos. Beim Loeschen steht der Eintrag noch einmal ausgeschaltet im Store, und ein inaktiver eigener
+     * Wecker dimmt nicht.
+     * GRENZE: wer den Schluessel am Store vorbei schreibt (etwa der Konfigurations-Import), loest das Signal
+     * nicht aus; das erscheint erst mit dem naechsten Bestandswechsel oder nach dem naechsten Abo.
+     */
+    private fun eigeneWeckerQuelle(): Flow<Quelle<List<EigenerWecker>>> {
+        val store = eigeneWeckerStore ?: return flow { emit(Quelle.Bekannt(emptyList())) }
+        return combine(alarmUseCase.activeAlarms, store.aenderungen) { _, _ ->
+            store.lesen().alsQuelle("Eigene Wecker") { wecker -> wecker }
+        }
+    }
+
+    /**
+     * Die Schichtspannen fuer die Tagesbaender: wie [spannenQuelle], ZUSAETZLICH bei jeder Aenderung des
+     * Alarm-Bestands neu gelesen. Der Kalender-Sync setzt die Events VOR `syncAlarms()` (#211), das die Spannen
+     * erst schreibt; der Bestand aendert sich danach (`persistShiftSpans` laeuft vor `saveAlarm`), also steht
+     * mit dem neuen Wecker auch sein Dienst im Band - sonst stuende der neue Weckstrich zum alten Eintrag.
+     */
+    private fun spannenFuerBaender(): Flow<Quelle<List<ShiftSpan>>> = flow {
+        val store = shiftSpanStore.get()
+        emitAll(
+            combine(calendarStateHolder.events, spannenAusloeser, alarmUseCase.activeAlarms) { _, _, _ ->
+                store.spansNow().alsQuelle("Schichtspannen") { spannen -> spannen }
+            }
+        )
+    }
+
+    /**
+     * Die Vorgabe-Farbwaerme (`dim_warmth`): nur der Gleichstand zweier Dimm-Spannen haengt daran. Bei einem
+     * Lesefehler gilt der Standardwert - der Wecker laeuft ohnehin nicht ueber diesen Wert.
+     */
+    private fun vorgabeWaerme(): Flow<Int> = flow { emitAll(dimOverlayPrefs.get().warmth) }.catch { e ->
+        if (e is CancellationException) throw e
+        Logger.w(LogTags.SHIFT, "Tagesbaender: Vorgabe-Farbwaerme nicht lesbar - Standardwert", e)
+        emit(DimOverlayPrefs.DEFAULT_WARMTH)
+    }
 
     private fun bridgeQuelle(): Flow<Quelle<Boolean>> =
         bridgeEingerichtet().map { bridge -> bridge.alsQuelle("Bridge-Einrichtung") { it } }

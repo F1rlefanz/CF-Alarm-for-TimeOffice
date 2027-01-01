@@ -37,6 +37,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueSchedule
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.modus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.TypLichtSchreiben
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.interfaces.UnresolvedRuleTarget
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftKategorie
@@ -177,6 +178,40 @@ internal object LichtAbschnittLogik {
         return LichtKarte(zeilen = zeilen, ausgegraut = !weckt || !weckerAn, fuss = fuss)
     }
 
+    /**
+     * Die Karte zum EIGENEN WECKER [wecker] (#297, SPEC E12). Ein eigener Wecker hat immer eine Weckzeit und keine
+     * Kategorie, die nie weckt, und es gibt keine gleichnamigen „verdeckten“ Traeger: jede Regel ist bedienbar und
+     * entfernbar, die Karte ist nie ausgegraut, und es gibt weder „Ohne Wecker“ noch „Neuanlage“ (der Wecker steht
+     * schon gespeichert da). Uebrig bleibt, was an der Bridge haengt - dieselbe Rechnung wie am Typ.
+     *
+     * Die Regeln kommen aus dem GESPEICHERTEN Wecker, nie aus dem Entwurf der Seite: sie werden sofort geschrieben.
+     */
+    fun karteEigenerWecker(
+        wecker: EigenerWecker,
+        bridge: BridgeStand,
+        unaufgeloest: List<UnresolvedRuleTarget>
+    ): LichtKarte {
+        val regeln = wecker.licht.regeln
+        val zeilen = regeln.map { regel ->
+            val unbekannt = unaufgeloest.filter { it.ruleId == regel.id }.map { it.label }.distinct()
+            LichtZeile(
+                regel = regel,
+                unterzeile = unterzeile(regel),
+                zielHinweis = if (unbekannt.isEmpty()) null else LichtTexte.unbekannteZiele(unbekannt, antippbar = true),
+                bedienbar = true,
+                entfernbar = true
+            )
+        }
+        val fuss = when (bridge) {
+            BridgeStand.WIRD_GELESEN -> LichtFuss.WIRD_GELESEN
+            BridgeStand.NICHT_LESBAR -> LichtFuss.BRIDGE_NICHT_LESBAR
+            BridgeStand.NICHT_EINGERICHTET -> LichtFuss.OHNE_BRIDGE
+            BridgeStand.EINGERICHTET ->
+                if (regeln.size >= HOECHSTZAHL) LichtFuss.HOECHSTZAHL else LichtFuss.HINZU
+        }
+        return LichtKarte(zeilen = zeilen, ausgegraut = false, fuss = fuss)
+    }
+
     /** „Ziele · Modus“, etwa „Bad und Flur · Sonnenaufgang 30 min“. */
     fun unterzeile(regel: HueSchedule): String {
         val ziele = LichtTexte.aufzaehlung(regel.lightActions.map(::zielName).distinct())
@@ -227,7 +262,9 @@ internal fun LichtAbschnitt(
     onEntfernen: (HueSchedule) -> Unit,
     onHinzu: () -> Unit,
     onZurHue: () -> Unit,
-    onFehlerSchliessen: () -> Unit
+    onFehlerSchliessen: () -> Unit,
+    /** Der Satz zur Hoechstzahl: am Typ „Für einen Schichttyp …“, an einem eigenen Wecker (#297) sein eigener. */
+    hoechstzahlHinweis: String = LichtTexte.hoechstzahl(LichtAbschnittLogik.HOECHSTZAHL)
 ) {
     // Weisse Flaeche mit Rand wie die uebrigen Karten der Seite.
     Card(
@@ -276,7 +313,7 @@ internal fun LichtAbschnitt(
                 LichtFuss.HINZU -> AktionsZeile(LichtTexte.HINZU, aktiv = true, onClick = onHinzu)
                 LichtFuss.HOECHSTZAHL -> {
                     AktionsZeile(LichtTexte.HINZU, aktiv = false, onClick = onHinzu)
-                    Hinweis(LichtTexte.hoechstzahl(LichtAbschnittLogik.HOECHSTZAHL))
+                    Hinweis(hoechstzahlHinweis)
                 }
                 LichtFuss.OHNE_WECKER -> Hinweis(LichtTexte.OHNE_WECKER)
                 LichtFuss.KATEGORIE_WECKT_NICHT -> Hinweis(LichtTexte.KATEGORIE_WECKT_NICHT)

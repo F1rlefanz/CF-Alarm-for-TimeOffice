@@ -108,6 +108,41 @@ internal fun NichtStoerenAbschnitt(
     dimmen: DimmenEntwurf?,
     aendere: ((NichtStoerenEntwurf) -> NichtStoerenEntwurf) -> Unit
 ) {
+    NichtStoerenAbschnitt(
+        werte = werte,
+        kategorie = kategorie,
+        dimmen = dimmen,
+        mitEintrag = true,
+        texte = NichtStoerenKartenTexte.TYP,
+        aendere = aendere
+    )
+}
+
+/**
+ * Die Texte der Karte, die davon abhaengen, WESSEN Fenster „Solange gedimmt wird“ folgt: die des Typs oder die
+ * des eigenen Weckers ([NichtStoerenKartenTexte.TYP] ist wortgleich zu den Konstanten in [NichtStoerenTexte]).
+ */
+internal data class NichtStoerenKartenTexte(val gedimmtHinweis: String, val gedimmtOhneFenster: String) {
+    companion object {
+        val TYP = NichtStoerenKartenTexte(NichtStoerenTexte.GEDIMMT_HINWEIS, NichtStoerenTexte.GEDIMMT_OHNE_FENSTER)
+    }
+}
+
+/**
+ * Die Karte „Nicht stören“ ohne Annahme ueber einen Typ: [mitEintrag] `false` laesst die Zeile „Während des
+ * Kalendereintrags“ samt Trennlinie weg (ein Wecker ohne Schicht hat keinen Kalendereintrag, den der Schalter
+ * meinen koennte). [kategorie] `null` ist hier „kein Typ“: auch keine Zeile „Endet spätestens um“. Beide ohne
+ * Vorgabe, aus demselben Grund wie bei [DimmenAbschnitt]. Die Typ-Seite ruft die Ueberladung darueber.
+ */
+@Composable
+internal fun NichtStoerenAbschnitt(
+    werte: NichtStoerenEntwurf,
+    kategorie: ShiftKategorie?,
+    dimmen: DimmenEntwurf?,
+    mitEintrag: Boolean,
+    texte: NichtStoerenKartenTexte,
+    aendere: ((NichtStoerenEntwurf) -> NichtStoerenEntwurf) -> Unit
+) {
     val zugriff = rememberDndZugriff()
     val context = LocalContext.current
     val zeilenRand = Modifier.padding(
@@ -150,7 +185,7 @@ internal fun NichtStoerenAbschnitt(
                 Column(modifier = blass(zugriff.bedienbar)) {
                     SwitchRow(
                         title = NichtStoerenTexte.GEDIMMT_TITEL,
-                        description = NichtStoerenTexte.GEDIMMT_HINWEIS,
+                        description = texte.gedimmtHinweis,
                         checked = werte.solangeGedimmt,
                         onCheckedChange = { neu -> aendere { it.copy(solangeGedimmt = neu) } },
                         enabled = zugriff.bedienbar,
@@ -159,7 +194,7 @@ internal fun NichtStoerenAbschnitt(
                 }
                 if (NichtStoerenAbschnittLogik.gedimmtOhneWirkung(werte, dimmen)) {
                     Text(
-                        NichtStoerenTexte.GEDIMMT_OHNE_FENSTER,
+                        texte.gedimmtOhneFenster,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = SpacingConstants.SPACING_EXTRA_SMALL)
@@ -167,17 +202,19 @@ internal fun NichtStoerenAbschnitt(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            val eintragBedienbar = zugriff.bedienbar && NichtStoerenAbschnittLogik.gibtEintrag(kategorie)
-            Column(modifier = zeilenRand.then(blass(eintragBedienbar))) {
-                SwitchRow(
-                    title = NichtStoerenTexte.EINTRAG_TITEL,
-                    description = NichtStoerenTexte.eintragText(kategorie),
-                    checked = NichtStoerenAbschnittLogik.eintragAn(werte, kategorie),
-                    onCheckedChange = { neu -> aendere { it.copy(waehrendEintrag = neu) } },
-                    enabled = eintragBedienbar,
-                    titleFontWeight = FontWeight.Normal
-                )
+            if (mitEintrag) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val eintragBedienbar = zugriff.bedienbar && NichtStoerenAbschnittLogik.gibtEintrag(kategorie)
+                Column(modifier = zeilenRand.then(blass(eintragBedienbar))) {
+                    SwitchRow(
+                        title = NichtStoerenTexte.EINTRAG_TITEL,
+                        description = NichtStoerenTexte.eintragText(kategorie),
+                        checked = NichtStoerenAbschnittLogik.eintragAn(werte, kategorie),
+                        onCheckedChange = { neu -> aendere { it.copy(waehrendEintrag = neu) } },
+                        enabled = eintragBedienbar,
+                        titleFontWeight = FontWeight.Normal
+                    )
+                }
             }
 
             if (NichtStoerenAbschnittLogik.zeigtEndetSpaetestens(kategorie)) {

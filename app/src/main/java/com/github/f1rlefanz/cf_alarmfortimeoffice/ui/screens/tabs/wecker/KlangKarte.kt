@@ -3,16 +3,17 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tabs.wecker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +64,11 @@ private val ANSTIEG_SEKUNDEN_OPTIONS = listOf(10, 15, 30, 45, 60, 90, 120)
  */
 private val ANSTIEG_START_PROZENT_OPTIONS = listOf(5, 10, 15, 25, 40, 60)
 
-/** Karte „Wie der Wecker klingt“: Schlummer-Dauer, sanfter Anstieg, Probehören. */
+/**
+ * Karte „Wie der Wecker klingt“: im Kopf der Lautsprecher-Knopf (Probehören, während der Probe
+ * „Stopp“), darunter Schlummer-Dauer und sanfter Anstieg. Die Probe-Meldungen („Läuft · …“, Fehler)
+ * stehen direkt unter dem Kopf - sie gehören zu DEM Knopf.
+ */
 @Composable
 internal fun KlangKarte(
     snoozeMinutes: Int,
@@ -76,31 +81,36 @@ internal fun KlangKarte(
     onProbeStart: () -> Unit,
     onProbeStopp: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(SpacingConstants.PADDING_CARD)
-        ) {
-            SchlummerFeld(snoozeMinutes = snoozeMinutes, onSnoozeMinutesChange = onSnoozeMinutesChange)
+    // IMMER komponiert, nie in einem Zweig: die Probe muss enden, wenn die App stoppt oder der Tab
+    // wechselt - auch dann, wenn der Knopf gerade „Stopp“ statt „Probehören“ zeigt.
+    ProbeEndetMitDerAnzeige(onStopp = onProbeStopp)
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = SpacingConstants.SPACING_MEDIUM))
-
-            WecktonAnstiegAbschnitt(
-                anstieg = wecktonAnstieg,
-                onAktivChange = onAnstiegAktivChange,
-                onSekundenChange = onAnstiegSekundenChange,
-                onStartProzentChange = onAnstiegStartProzentChange
+    val laeuft = probeZustand is ProbeZustand.Laeuft
+    KopfKarte(
+        bereich = WeckerBereich.KLANG,
+        bedienung = {
+            // Ein Knopf, der seinen Zustand zeigt: Lautsprecher = Probe starten, Stopp = beenden.
+            RundKnopf(
+                symbol = if (laeuft) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                beschreibung = probeKnopfBeschreibung(laeuft),
+                onClick = if (laeuft) onProbeStopp else onProbeStart
             )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = SpacingConstants.SPACING_MEDIUM))
-
-            Probehoeren(zustand = probeZustand, onStart = onProbeStart, onStopp = onProbeStopp)
         }
+    ) {
+        ProbeMeldung(zustand = probeZustand)
+
+        Spacer(Modifier.height(SpacingConstants.SPACING_MEDIUM))
+
+        SchlummerFeld(snoozeMinutes = snoozeMinutes, onSnoozeMinutesChange = onSnoozeMinutesChange)
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = SpacingConstants.SPACING_MEDIUM))
+
+        WecktonAnstiegAbschnitt(
+            anstieg = wecktonAnstieg,
+            onAktivChange = onAnstiegAktivChange,
+            onSekundenChange = onAnstiegSekundenChange,
+            onStartProzentChange = onAnstiegStartProzentChange
+        )
     }
 }
 
@@ -232,6 +242,8 @@ private fun WecktonAnstiegAbschnitt(
         )
 
         if (anstieg.aktiv) {
+            // Jede Zeile hat im Prototyp (`.row`, B4) eine Trennlinie darueber.
+            HorizontalDivider()
             AuswahlRow(
                 titel = "Anlaufzeit",
                 beschreibung = "Bis zur vollen Lautstärke",
@@ -242,6 +254,7 @@ private fun WecktonAnstiegAbschnitt(
                 onAuswahl = onSekundenChange
             )
 
+            HorizontalDivider()
             AuswahlRow(
                 titel = "Startlautstärke",
                 beschreibung = "Anteil deiner Alarm-Lautstärke am Anfang",
@@ -256,15 +269,13 @@ private fun WecktonAnstiegAbschnitt(
 }
 
 /**
- * „Probehören“ - spielt den Weckton mit dem gespeicherten Anstieg (`WecktonProbe`).
- *
- * STOPP BEIM VERLASSEN: Die Probe gehoert einem Prozess-Singleton, nicht diesem Bildschirm, und
- * endet von selbst erst nach Anlaufzeit + 5 s. Wer die App verlaesst (ON_STOP) oder den Tab
- * wechselt (onDispose), will keinen Weckton im Hintergrund - und der Text oben verspricht genau
- * das. Ein `stop()` ohne laufende Probe ist harmlos.
+ * Die Probe endet mit der Anzeige. Sie gehoert einem Prozess-Singleton (`WecktonProbe`), nicht diesem
+ * Bildschirm, und endet von selbst erst nach Anlaufzeit + 5 s. Wer die App verlaesst (ON_STOP) oder
+ * den Tab wechselt (onDispose), will keinen Weckton im Hintergrund. Ein `stop()` ohne laufende Probe
+ * ist harmlos.
  */
 @Composable
-private fun Probehoeren(zustand: ProbeZustand, onStart: () -> Unit, onStopp: () -> Unit) {
+private fun ProbeEndetMitDerAnzeige(onStopp: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val stopp by rememberUpdatedState(onStopp)
     DisposableEffect(lifecycleOwner) {
@@ -277,32 +288,24 @@ private fun Probehoeren(zustand: ProbeZustand, onStart: () -> Unit, onStopp: () 
             stopp()
         }
     }
+}
 
-    val laeuft = zustand as? ProbeZustand.Laeuft
-    Column(verticalArrangement = Arrangement.spacedBy(SpacingConstants.SPACING_SMALL)) {
-        InhaltUndBedienung(
-            inhalt = { modifier ->
-                // bodySmall wie die Beschreibung von „Sanft lauter werden“ darueber (SwitchRow).
-                Text(
-                    laeuft?.let { probeLaeuftText(it) } ?: PROBE_BESCHREIBUNG,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = modifier
-                )
-            }
-        ) {
-            // Ein Knopf, der seinen Zustand zeigt: waehrend der Probe heisst er „Stopp“.
-            if (laeuft != null) {
-                Button(onClick = onStopp) { Text("Stopp") }
-            } else {
-                OutlinedButton(onClick = onStart) { Text("Probehören") }
-            }
-        }
-        (zustand as? ProbeZustand.Aus)?.fehler?.let { fehler ->
+/** „Läuft · 0:12 von 0:30 · 58 %“ bzw. der Grund, warum eine Probe nicht lief oder endete. */
+@Composable
+private fun ProbeMeldung(zustand: ProbeZustand) {
+    when (zustand) {
+        is ProbeZustand.Laeuft -> Text(
+            probeLaeuftText(zustand),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = SpacingConstants.SPACING_SMALL)
+        )
+        is ProbeZustand.Aus -> zustand.fehler?.let { fehler ->
             Text(
                 probeFehlerText(fehler),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.warning
+                color = MaterialTheme.colorScheme.warning,
+                modifier = Modifier.padding(top = SpacingConstants.SPACING_SMALL)
             )
         }
     }

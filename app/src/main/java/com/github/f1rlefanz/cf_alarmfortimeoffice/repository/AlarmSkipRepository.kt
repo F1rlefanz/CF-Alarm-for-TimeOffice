@@ -38,7 +38,10 @@ class AlarmSkipRepository @Inject constructor(
             isNextAlarmSkipped = preferences[AlarmSkipPreferences.IS_NEXT_ALARM_SKIPPED] ?: false,
             skippedAlarmId = preferences[AlarmSkipPreferences.SKIPPED_ALARM_ID],
             skippedAlarmTriggerTime = preferences[AlarmSkipPreferences.SKIPPED_ALARM_TRIGGER_TIME] ?: 0L,
-            skippedManualAlarm = preferences[AlarmSkipPreferences.SKIPPED_MANUAL_ALARM]
+            skippedManualAlarm = preferences[AlarmSkipPreferences.SKIPPED_MANUAL_ALARM],
+            // Fehlt der Schluessel (Alt-Skip von vor #309), gilt `false` - die Ausnahme fuer einen
+            // alten manuellen Skip haengt dann weiter am Schnappschuss (uebersprungenerOhneTermin).
+            skippedAlarmOhneTermin = preferences[AlarmSkipPreferences.SKIPPED_ALARM_OHNE_TERMIN] ?: false
         )
     }
 
@@ -103,10 +106,22 @@ class AlarmSkipRepository @Inject constructor(
             Logger.e(LogTags.ALARM_SKIP, "Skip-Zustand endgueltig nicht lesbar", e)
         }
 
+    /**
+     * Die Fassung ohne Merkmal schreibt `ohneTermin = false`, also ENTFERNT sie den Schluessel.
+     * Ein Skip schreibt damit immer die ganze Schluesselgruppe, und kein Merkmal aus einem
+     * frueheren Skip bleibt stehen - dieselbe Ueberlegung wie beim Schnappschuss.
+     */
     override suspend fun setNextAlarmSkipped(
         alarmId: Int,
         triggerTime: Long,
         manualAlarmSnapshot: String?
+    ): Result<Unit> = setNextAlarmSkipped(alarmId, triggerTime, manualAlarmSnapshot, ohneTermin = false)
+
+    override suspend fun setNextAlarmSkipped(
+        alarmId: Int,
+        triggerTime: Long,
+        manualAlarmSnapshot: String?,
+        ohneTermin: Boolean
     ): Result<Unit> =
         SafeExecutor.safeExecute("AlarmSkipRepository.setNextAlarmSkipped") {
             dataStore.edit { preferences ->
@@ -121,10 +136,19 @@ class AlarmSkipRepository @Inject constructor(
                 } else {
                     preferences.remove(AlarmSkipPreferences.SKIPPED_MANUAL_ALARM)
                 }
+                // #309: im selben edit wie die uebrigen Skip-Schluessel, und aus demselben Grund
+                // im else-Zweig entfernt - ein stehengebliebenes `true` aus einem frueheren Skip
+                // naehme einem rotierten Kalender-Wecker den Weckzeit-Anker, er klingelte doch.
+                if (ohneTermin) {
+                    preferences[AlarmSkipPreferences.SKIPPED_ALARM_OHNE_TERMIN] = true
+                } else {
+                    preferences.remove(AlarmSkipPreferences.SKIPPED_ALARM_OHNE_TERMIN)
+                }
             }
             Logger.business(
                 LogTags.ALARM_SKIP,
-                "Skip activated for alarm $alarmId (manueller Schnappschuss gesichert: ${manualAlarmSnapshot != null})"
+                "Skip activated for alarm $alarmId (manueller Schnappschuss gesichert: " +
+                    "${manualAlarmSnapshot != null}, ohne Termin: $ohneTermin)"
             )
         }
 
@@ -139,6 +163,7 @@ class AlarmSkipRepository @Inject constructor(
                 preferences.remove(AlarmSkipPreferences.LEGACY_SKIP_REASON)
                 preferences.remove(AlarmSkipPreferences.SKIPPED_ALARM_TRIGGER_TIME)
                 preferences.remove(AlarmSkipPreferences.SKIPPED_MANUAL_ALARM)
+                preferences.remove(AlarmSkipPreferences.SKIPPED_ALARM_OHNE_TERMIN)
             }
             Logger.business(LogTags.ALARM_SKIP, "Skip status cleared")
         }

@@ -4,7 +4,12 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreigabeQuellen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftConfig
 import com.github.f1rlefanz.cf_alarmfortimeoffice.shift.ShiftSpan
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.LichtQuelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Quelle
+import com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.TagesbandEingabe
+import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmUseCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,15 +41,22 @@ class WeckerTageTest {
         name: String = "Frühdienst",
         still: Boolean = false,
         manuell: Boolean = false,
+        // #295: ein Vorkommen eines EIGENEN Weckers (`eigen_<id>_<yyyyMMdd>`, ohne Termin, Name mit
+        // dem Anhaengsel „(Manuell)“ wie `EigeneWeckerAbgleich` es stellt).
+        eigen: Boolean = false,
         beginn: Long = 0,
         ende: Long = 0
     ) = AlarmInfo(
         id = id,
-        shiftId = if (manuell) "manual_$id" else "shift_$id",
-        shiftName = if (manuell) name + MANUELLER_ALARM_SUFFIX else name,
+        shiftId = when {
+            manuell -> "manual_$id"
+            eigen -> "eigen_${id}_20261015"
+            else -> "shift_$id"
+        },
+        shiftName = if (manuell || eigen) name + MANUELLER_ALARM_SUFFIX else name,
         triggerTime = ms(zeit),
         formattedTime = zeit.substringAfter('T'),
-        eventId = if (manuell) "" else "event_$id",
+        eventId = if (manuell || eigen) "" else "event_$id",
         shiftStartTime = beginn,
         shiftEndTime = ende,
         isSilent = still
@@ -244,6 +256,36 @@ class WeckerTageTest {
     }
 
     @Test
+    fun `Skip auf einen Wecker ohne Termin - die Schicht zur selben Minute bleibt Weckt`() {
+        // #309: „Nicht wecken“ auf einem eigenen Wecker (eventId leer). Gate und Backstop stellen
+        // die Schicht derselben Minute (AlarmSkipOhneTerminTest), also darf die Liste sie nicht
+        // als „weckt diesmal nicht“ verschlucken. Die Zeile dafuer gehoert dem eigenen Wecker.
+        val zeit = "2026-10-15T05:00"
+        val liste = tage(
+            listOf(alarm(99, zeit)),
+            skip = SkipLage(aktiv = true, alarmId = 1, weckzeitpunkt = ms(zeit), ohneTermin = true)
+        )
+        val eintraege = liste.single().eintraege
+        val schicht = eintraege.filterIsInstance<WeckerEintrag.Wecker>().single()
+        assertEquals(99, schicht.alarm.id)
+        assertEquals(1, eintraege.count { it is WeckerEintrag.Uebersprungen })
+    }
+
+    @Test
+    fun `ein manueller Wecker zur Minute eines uebersprungenen Kalender-Weckers bleibt Weckt`() {
+        // Dieselbe Regel wie das Gate (trifftUebersprungenenWecker): das Weckzeit-Kriterium gilt
+        // nur fuer Wecker MIT Termin. Der manuelle klingelt, also zeigt die Liste ihn auch so.
+        val zeit = "2026-10-15T05:00"
+        val liste = tage(
+            listOf(alarm(99, zeit, manuell = true)),
+            skip = SkipLage(aktiv = true, alarmId = 1, weckzeitpunkt = ms(zeit))
+        )
+        val eintraege = liste.single().eintraege
+        assertEquals(99, eintraege.filterIsInstance<WeckerEintrag.Wecker>().single().alarm.id)
+        assertEquals(1, eintraege.count { it is WeckerEintrag.Uebersprungen })
+    }
+
+    @Test
     fun `abgelaufener Skip erscheint nicht`() {
         val liste = tage(skip = SkipLage(aktiv = true, alarmId = 1, weckzeitpunkt = ms("2026-10-14T05:00")))
         assertTrue(liste.isEmpty())
@@ -366,6 +408,31 @@ class WeckerTageTest {
         assertTrue(dienst.entfaelltDurchFreigabe)
         // Freigegeben: die Spannen sind aus Dimmer/DND/Rufdienst-Abfrage genommen - keine Kaertchen.
         assertTrue(liste.single().kaertchen.isEmpty())
+    }
+
+    @Test
+    fun `ein eigener Wecker traegt von dir gestellt und entfaellt am freien Tag nicht`() {
+        // #295 (Hinweis aus der Pruefung von #291): Gate und Backstop der Freigabe nehmen ein
+        // `eigen_`-Vorkommen aus (kein Termin). Die Liste zeigte es als „Entfällt“, obwohl es klingelt,
+        // weil `manuell` nur das Praefix `manual_` kannte.
+        val liste = tage(
+            listOf(alarm(1, "2026-10-15T04:30", eigen = true), alarm(2, "2026-10-15T05:00")),
+            freieTage = listOf(LocalDate.of(2026, 10, 15))
+        )
+        val (eigen, dienst) = liste.single().wecker()
+        assertTrue("von dir gestellt", eigen.manuell)
+        assertFalse("klingelt weiter - kein „Entfällt“", eigen.entfaelltDurchFreigabe)
+        assertTrue(dienst.entfaelltDurchFreigabe)
+    }
+
+    @Test
+    fun `das Anzeige-Praedikat kennt manual_ und eigen_, der Skip-Schnappschuss bleibt bei manual_`() {
+        fun info(shiftId: String) = alarm(1, "2026-10-15T04:30").copy(shiftId = shiftId)
+        assertTrue(istVonDirGestellt(info("manual_x_20261015")))
+        assertTrue(istVonDirGestellt(info("eigen_x_20261015")))
+        assertFalse(istVonDirGestellt(info("shift_x")))
+        // Festlegung des Betreuers (#295): `AlarmSkipUseCase.isManualAlarm` bleibt bei `manual_`.
+        assertFalse(AlarmSkipUseCase.isManualAlarm(info("eigen_x_20261015")))
     }
 
     // --- Kaertchen ----------------------------------------------------------------------------
@@ -646,5 +713,49 @@ class WeckerTageTest {
         // ohne Eintrag (lichtOhneEintrag) UND die Tagesschranke (lichtMoeglich), die jeden Tag trifft.
         val stumm = tage(listOf(ohneEintrag.copy(isSilent = true)), wirkungen = wirkungen).single()
         assertEquals(listOf(Kaertchen.LICHT), stumm.kaertchen)
+    }
+
+    // --- Tagesbaender der Liste (#289) ------------------------------------------------------------
+
+    private fun bandEingabe(freieTage: Set<LocalDate> = emptySet(), wecker: Quelle<List<AlarmInfo>> = Quelle.Bekannt(emptyList())) = TagesbandEingabe(
+        typen = Quelle.Bekannt(ShiftConfig()),
+        spannen = Quelle.Bekannt(emptyList()),
+        wecker = wecker,
+        licht = Quelle.Bekannt(LichtQuelle(konfiguriert = false, regeln = emptyList()) { _, _, _, _ -> null }),
+        zone = berlin,
+        freieTage = freieTage
+    )
+
+    @Test
+    fun `baenderFuerTage liefert genau die Tage der Liste, auch mit Luecke dazwischen`() {
+        val montag = LocalDate.of(2026, 10, 19)
+        val tage = listOf(montag, montag.plusDays(3))
+        val baender = baenderFuerTage(tage, bandEingabe())
+        assertEquals(tage, baender.keys.toList())
+        assertEquals(1440, baender.getValue(montag).minutenAmTag)
+        assertTrue(baenderFuerTage(emptyList(), bandEingabe()).isEmpty())
+    }
+
+    @Test
+    fun `baenderFuerTage nimmt die Freigabe der Liste und den Tag mit Zeitumstellung in seiner echten Laenge`() {
+        val umstellung = LocalDate.of(2026, 10, 25)
+        val baender = baenderFuerTage(listOf(umstellung.minusDays(1), umstellung), bandEingabe(freieTage = setOf(umstellung)))
+        assertTrue(baender.getValue(umstellung).freigegeben)
+        assertFalse(baender.getValue(umstellung.minusDays(1)).freigegeben)
+        assertEquals(1500, baender.getValue(umstellung).minutenAmTag)
+    }
+
+    @Test
+    fun `ein unlesbarer Alarm-Bestand steht als nicht lesbar am Tag, nie als leeres Band`() {
+        val tag = LocalDate.of(2026, 10, 19)
+        val band = baenderFuerTage(listOf(tag), bandEingabe(wecker = Quelle.Unbekannt)).getValue(tag)
+        // Auch das Licht haengt am Bestand (es startet am echten Wecker): beide Spuren fehlen, keine steht leer da.
+        assertEquals(
+            listOf(
+                com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Spur.LICHT,
+                com.github.f1rlefanz.cf_alarmfortimeoffice.tagesleiste.Spur.WECKER
+            ),
+            band.nichtLesbar
+        )
     }
 }

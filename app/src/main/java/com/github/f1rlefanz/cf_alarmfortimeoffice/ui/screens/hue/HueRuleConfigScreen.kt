@@ -38,6 +38,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.R
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueRuleModus
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueScheduleRule
+import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.usecase.eigeneLichtRegeln
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeiteLogik
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.SeitenStand
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerUiState
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.ErrorMessage
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.LoadingScreen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components.SimpleBackTopAppBar
@@ -68,20 +74,92 @@ import kotlinx.coroutines.launch
 internal enum class HueRuleConfigNetzAktion { RULE_TEST }
 
 /**
- * Hue Regel-Konfiguration.
- *
- * AUFBAU: Der gesamte Formularzustand liegt in EINEM [HueRuleFormState] (siehe dort, warum das
- * kein Selbstzweck ist), der Umbau von und zu einer Regel in dessen reinen Funktionen
- * `toRule`/`toFormState`/`validate`. Hier bleibt nur noch die Verdrahtung.
- *
- * Die Karten liegen im Unterpaket `cards/`, geteilte Hilfen in `HueRuleConfigHelpers.kt`.
- * Welche Karten sichtbar sind, entscheidet allein [HueRuleFormState.modus] - die drei
- * Betriebsarten schliessen sich aus, und der Umschalter dafuer ist die [RuleModeCard].
- *
- * AM TYP (Umbau #252/#255, SPEC E8): der Editor gilt immer dem gespeicherten Typ [typId] - keine
- * Schicht-Auswahl, die Vorschau nennt den Typ, und der Editor schliesst erst, wenn die Regel
- * geschrieben ist. Gibt es den Typ nicht (geloescht, noch nicht angelegt), geht es ohne Speichern
- * zurueck.
+ * Wem die Regel gehoert, die der Editor bearbeitet (SPEC E8 und E12): einem Schichttyp (#252) oder einem eigenen
+ * Wecker (#297). Der Editor selbst ist EINER ([RegelEditor]); nur was am Ziel haengt, steht hier: das
+ * Ausgangsformular, woher eine bestehende Regel kommt, wohin sie geschrieben wird und welcher Wecker der naechste
+ * ist. Ein Wecker wird immer ueber seine KENNUNG angesprochen, nie ueber den Namen.
+ */
+internal sealed interface RegelEditorZiel {
+    /** Was im Formular als „Schicht“ steht - nie eine Eingabe, nur der Ort (der Typname bzw. der Weckername). */
+    val schichtName: String
+
+    /**
+     * Kann ein Sonnenaufgang VOR dem Wecker starten? Am Typ ja (die Vorab-Rampe plant nach dem Schichtnamen). Am
+     * eigenen Wecker nein: sie kennt ihn nicht (#313), das Licht fuhre erst zur Weckzeit, ohne Rampe, auf den
+     * Endzustand - der Text „startet N Minuten frueher“ waere falsch. Dort laeuft die Rampe ab der Weckzeit.
+     */
+    val vorabRampeMoeglich: Boolean
+
+    /**
+     * So wird das Formular GELESEN - von der Anzeige, dem Tageslicht-Urteil, der Vorschau, dem Test und dem
+     * Speichern: die Schicht ist der Ort, und was am Ziel nicht moeglich ist, ist erzwungen. Das gilt auch fuer ein
+     * geladenes oder importiertes Formular (dessen `startBeforeAlarm` am Wecker `true` sein kann), nie nur fuer
+     * das Anfangsformular.
+     */
+    fun gelesen(form: HueRuleFormState): HueRuleFormState {
+        val amOrt = form.copy(shiftPattern = schichtName)
+        return if (vorabRampeMoeglich) amOrt else amOrt.copy(sunrise = amOrt.sunrise.copy(startBeforeAlarm = false))
+    }
+
+    /** Das Formular der Vorschau: ein Wecker ohne Schicht bekommt dort keine Zeile „Bei <Name>-Schicht:“. */
+    fun fuerVorschau(form: HueRuleFormState): HueRuleFormState
+
+    fun anfangsFormular(neueRegel: Boolean): HueRuleFormState
+
+    /** Laedt die zu bearbeitende Regel [ruleId] in den Zustand des [hueViewModel]. */
+    fun ladeRegel(hueViewModel: HueViewModel, ruleId: String)
+
+    fun speichere(hueViewModel: HueViewModel, regel: HueScheduleRule, nachErfolg: () -> Unit)
+
+    /** Weckzeit des naechsten Weckers, bei dem die Regel liefe; `null` = keiner. */
+    fun naechsteWeckzeit(hueViewModel: HueViewModel, form: HueRuleFormState): Long?
+
+    /** Ein Schichttyp: die Regeln stehen an `ShiftDefinition.licht`, geschrieben wird ueber den Typnamen. */
+    data class Typ(val typ: ShiftDefinition) : RegelEditorZiel {
+        override val schichtName: String get() = typ.name
+        override val vorabRampeMoeglich: Boolean get() = true
+        override fun fuerVorschau(form: HueRuleFormState) = form
+        override fun anfangsFormular(neueRegel: Boolean) = anfangsFormular(typ, neueRegel)
+        override fun ladeRegel(hueViewModel: HueViewModel, ruleId: String) = hueViewModel.loadRuleForEditing(ruleId)
+        override fun speichere(hueViewModel: HueViewModel, regel: HueScheduleRule, nachErfolg: () -> Unit) =
+            hueViewModel.speichereRegelAmTyp(regel, nachErfolg)
+        override fun naechsteWeckzeit(hueViewModel: HueViewModel, form: HueRuleFormState) =
+            hueViewModel.naechsteWeckzeitFuer(form.shiftPattern)
+    }
+
+    /**
+     * Ein eigener Wecker (#297): die Regeln stehen an `EigenerWecker.licht` und kommen aus der Liste, die die Seite
+     * kennt - [HueViewModel.loadRuleForEditing] liest nur die Typen. Eine NEUE Regel ist immer „Licht an zum
+     * Wecker“: die Vorbelegung „Sonnenaufgang 30 min vor Wecker“ des Typs gaelte hier nicht, die Vorab-Rampe kennt
+     * eigene Wecker nicht (#313). Aus demselben Grund ist [vorabRampeMoeglich] hier `false` (Betreuer-Entscheidung
+     * zu #297): ein Sonnenaufgang startet zur Weckzeit; sobald #313 die Rampe baut, fallen Sperre und Zwang.
+     */
+    data class Wecker(val wecker: EigenerWecker) : RegelEditorZiel {
+        override val schichtName: String get() = wecker.name
+        override val vorabRampeMoeglich: Boolean get() = false
+        override fun fuerVorschau(form: HueRuleFormState) = form.copy(shiftPattern = "")
+        override fun anfangsFormular(neueRegel: Boolean): HueRuleFormState {
+            // Ueber [gelesen]: auch das leere Formular hat `startBeforeAlarm = false` (der Standard waere `true`).
+            val leer = gelesen(HueRuleFormState())
+            return if (neueRegel) leer.copy(name = VORBELEGUNG_LICHT_AN, modus = HueRuleModus.MANUELL, on = true) else leer
+        }
+        override fun ladeRegel(hueViewModel: HueViewModel, ruleId: String) =
+            hueViewModel.bearbeiteRegel(eigeneLichtRegeln(wecker).firstOrNull { it.id == ruleId })
+        override fun speichere(hueViewModel: HueViewModel, regel: HueScheduleRule, nachErfolg: () -> Unit) =
+            hueViewModel.speichereRegelAmEigenenWecker(wecker.id, regel, nachErfolg)
+        override fun naechsteWeckzeit(hueViewModel: HueViewModel, form: HueRuleFormState) =
+            hueViewModel.naechsteWeckzeitFuerEigenen(wecker.id)
+    }
+}
+
+/** Name jeder neuen Regel eines eigenen Weckers - derselbe Wortlaut wie fuer jede weitere Regel am Typ. */
+private const val VORBELEGUNG_LICHT_AN = "Licht an zum Wecker"
+
+/**
+ * Hue Regel-Konfiguration am Schichttyp [typId] (Umbau #252/#255, SPEC E8): der Editor gilt immer dem
+ * gespeicherten Typ - keine Schicht-Auswahl, die Vorschau nennt den Typ, und er schliesst erst, wenn die Regel
+ * geschrieben ist. Gibt es den Typ nicht (geloescht, noch nicht angelegt), geht es ohne Speichern zurueck.
+ * Der Editor fuer einen eigenen Wecker ist [HueRuleConfigScreenEigenerWecker]; beide sind [RegelEditor].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,17 +174,7 @@ fun HueRuleConfigScreen(
     onOrtAendern: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val uiState by hueViewModel.uiState.collectAsStateWithLifecycle()
     val shiftState by shiftViewModel.uiState.collectAsStateWithLifecycle()
-    val toastContext = LocalContext.current
-
-    // Surfaces one-shot messages from the ViewModel (e.g. the "Auto-Aus verkürzt" hint after
-    // "Regel testen") as a Toast.
-    LaunchedEffect(hueViewModel) {
-        hueViewModel.userMessages.collect { message ->
-            Toast.makeText(toastContext, message, Toast.LENGTH_SHORT).show()
-        }
-    }
 
     // Der GESPEICHERTE Typ (#252), nicht der Entwurf der Typ-Seite.
     val typ = shiftState.currentShiftConfig?.definitions?.firstOrNull { it.id == typId }
@@ -126,6 +194,72 @@ fun HueRuleConfigScreen(
         }
         return
     }
+    RegelEditor(ruleId, RegelEditorZiel.Typ(typ), hueViewModel, onNavigateBack, onSaveComplete, onOrtAendern, modifier)
+}
+
+/**
+ * Hue Regel-Konfiguration am EIGENEN WECKER [weckerId] (#297, SPEC E12): derselbe Editor wie am Typ, die Regel
+ * wird aber an den Wecker geschrieben (ueber seine Kennung) und der Rueckweg fuehrt auf seine Seite. [zustand] ist
+ * die Liste der eigenen Wecker; solange sie nicht gelesen ist oder den Wecker nicht kennt, gibt es nichts zu
+ * bearbeiten - ist er gelesen und weg (geloescht, Import), geht es ohne Speichern zurueck.
+ */
+@Composable
+internal fun HueRuleConfigScreenEigenerWecker(
+    ruleId: String?,
+    weckerId: String,
+    zustand: EigeneWeckerUiState,
+    hueViewModel: HueViewModel,
+    onNavigateBack: () -> Unit,
+    onSaveComplete: () -> Unit,
+    onOrtAendern: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val stand = EigenerWeckerSeiteLogik.stand(zustand.liste, weckerId)
+    if (stand !is SeitenStand.Da) {
+        val verschwunden = stand == SeitenStand.Verschwunden
+        val zurueckAktuell by rememberUpdatedState(onNavigateBack)
+        LaunchedEffect(verschwunden) {
+            if (verschwunden) {
+                Logger.w(LogTags.UI, "Regel-Editor: Wecker $weckerId nicht vorhanden -> zurueck ohne Speichern")
+                zurueckAktuell()
+            }
+        }
+        Scaffold(topBar = { SimpleBackTopAppBar(title = "", onNavigateBack = onNavigateBack) }) { paddingValues ->
+            Box(modifier = Modifier.fillMaxSize().padding(paddingValues))
+        }
+        return
+    }
+    RegelEditor(ruleId, RegelEditorZiel.Wecker(stand.wecker), hueViewModel, onNavigateBack, onSaveComplete, onOrtAendern, modifier)
+}
+
+/**
+ * Der Editor: Verdrahtung des Formulars. Der gesamte Formularzustand liegt in EINEM [HueRuleFormState] (siehe
+ * dort, warum das kein Selbstzweck ist), der Umbau von und zu einer Regel in dessen reinen Funktionen
+ * `toRule`/`toFormState`/`validate`. Die Karten liegen im Unterpaket `cards/`, geteilte Hilfen in
+ * `HueRuleConfigHelpers.kt`. Welche Karten sichtbar sind, entscheidet allein [HueRuleFormState.modus] - die drei
+ * Betriebsarten schliessen sich aus, und der Umschalter dafuer ist die [RuleModeCard].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RegelEditor(
+    ruleId: String?,
+    ziel: RegelEditorZiel,
+    hueViewModel: HueViewModel,
+    onNavigateBack: () -> Unit,
+    onSaveComplete: () -> Unit,
+    onOrtAendern: () -> Unit,
+    modifier: Modifier
+) {
+    val uiState by hueViewModel.uiState.collectAsStateWithLifecycle()
+    val toastContext = LocalContext.current
+
+    // Surfaces one-shot messages from the ViewModel (e.g. the "Auto-Aus verkürzt" hint after
+    // "Regel testen") as a Toast.
+    LaunchedEffect(hueViewModel) {
+        hueViewModel.userMessages.collect { message ->
+            Toast.makeText(toastContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // DER gesamte Formularzustand, in einem einzigen rememberSaveable.
     //
@@ -137,10 +271,10 @@ fun HueRuleConfigScreen(
     var form by rememberSaveable(stateSaver = HueRuleFormStateSaver) {
         // Die Vorbelegung am Typ ist der STARTWERT, kein Effekt: nach Drehen oder der Rueckkehr
         // vom Standort bleibt die Eingabe.
-        mutableStateOf(anfangsFormular(typ, neueRegel = ruleId == null))
+        mutableStateOf(ziel.anfangsFormular(neueRegel = ruleId == null))
     }
-    // So lesen Vorschau, Tageslicht, Test und Speichern das Formular: die Schicht ist der Typ.
-    fun gelesen(): HueRuleFormState = form.amTyp(typ)
+    // So lesen Anzeige, Vorschau, Tageslicht, Test und Speichern das Formular (Regeln: RegelEditorZiel.gelesen).
+    fun gelesen(): HueRuleFormState = ziel.gelesen(form)
     val angezeigt = gelesen()
     // EINE id je Editor-Sitzung: ein zweiter Tipp auf "Speichern" legt keine zweite Regel an.
     val neueRegelId = rememberSaveable { HueScheduleRule.generateId() }
@@ -158,7 +292,7 @@ fun HueRuleConfigScreen(
     var initializedForRuleId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(ruleId) {
-        if (ruleId != null) hueViewModel.loadRuleForEditing(ruleId) else hueViewModel.clearEditingRule()
+        if (ruleId != null) ziel.ladeRegel(hueViewModel, ruleId) else hueViewModel.clearEditingRule()
     }
 
     // Ziele laden, wenn der Bildschirm oeffnet (nur, wenn noch nichts da ist).
@@ -195,14 +329,15 @@ fun HueRuleConfigScreen(
     // tageslichtStand als Schluessel: er wird bei jedem Fortsetzen neu geladen, damit rechnet auch
     // "jetzt" neu - sonst nennte die Zeile nach langer Pause einen schon verstrichenen Wecker.
     val naechsteWeckzeit = remember(wecker, angezeigt.shiftPattern, tageslichtStand) {
-        hueViewModel.naechsteWeckzeitFuer(angezeigt.shiftPattern)
+        ziel.naechsteWeckzeit(hueViewModel, angezeigt)
     }
     // EINMAL hergeleitet, an Tageslicht-Karte und Zusammenfassung gereicht.
     val tageslichtZeile = tageslichtUrteil(naechsteWeckzeit, tageslichtStand, form.hellAb)
         ?.let { tageslichtUrteilText(it) }
     val ortText = ortBeschreibung(tageslichtStand)
     // #143: Zeile fuer "Auto-Aus spaetestens bei Tageslicht", gleiche Weckzeit wie oben.
-    val autoAusZeile = form.autoAusUrteil(naechsteWeckzeit, tageslichtStand)?.let { autoAusUrteilText(it) }
+    // Ueber `angezeigt`, nicht `form`: die Rampendauer in der Rechnung haengt an `startBeforeAlarm`.
+    val autoAusZeile = angezeigt.autoAusUrteil(naechsteWeckzeit, tageslichtStand)?.let { autoAusUrteilText(it) }
 
     fun baueRegel(id: String): HueScheduleRule = gelesen().toRule(
         id = id,
@@ -258,7 +393,7 @@ fun HueRuleConfigScreen(
                                 form = form.copy(showValidationErrors = true)
                             } else {
                                 // Zurueck erst nach dem Schreiben, ein Fehlschlag bleibt hier stehen.
-                                hueViewModel.speichereRegelAmTyp(baueRegel(ruleId ?: neueRegelId), onSaveComplete)
+                                ziel.speichere(hueViewModel, baueRegel(ruleId ?: neueRegelId), onSaveComplete)
                             }
                         }
                     ) {
@@ -359,7 +494,8 @@ fun HueRuleConfigScreen(
                         onRefreshTargets = { hueViewModel.refreshLightTargets(userInitiated = true) },
                         showValidationErrors = form.showValidationErrors,
                         unresolvedTargets = unresolvedFuerRegel,
-                        sunrise = form.sunrise,
+                        sunrise = angezeigt.sunrise,
+                        vorabRampeMoeglich = ziel.vorabRampeMoeglich,
                         onDurationChange = { form = form.copy(sunrise = form.sunrise.copy(durationMinutes = it)) },
                         onStartKelvinChange = { form = form.copy(sunrise = form.sunrise.copy(startKelvin = it)) },
                         onEndKelvinChange = { form = form.copy(sunrise = form.sunrise.copy(endKelvin = it)) },
@@ -398,7 +534,7 @@ fun HueRuleConfigScreen(
 
             item {
                 RulePreviewCard(
-                    form = angezeigt,
+                    form = ziel.fuerVorschau(angezeigt),
                     tageslichtZeile = tageslichtZeile,
                     onTestRule = { gate(HueRuleConfigNetzAktion.RULE_TEST) }
                 )

@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.GateEinstieg
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.GateLage
@@ -29,11 +30,17 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.editorFormularSchlu
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.einstiegNachSpaeter
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.imTypBereich
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.naechsterGateSchritt
+import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.eigenerWeckerEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.typEntwurfSchluessel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfeneAblagen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.verworfenesEditorFormular
 import com.github.f1rlefanz.cf_alarmfortimeoffice.navigation.wirdAngezeigtIn
 import com.github.f1rlefanz.cf_alarmfortimeoffice.service.AlarmMaintenanceService
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeite
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.EigenerWeckerSeiteLogik
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.eigenerwecker.WeckerLichtWege
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAbschnittLogik
+import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.typ.LichtAnbindung
 import com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.tageslicht.OrtFuerTageslichtRoute
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.BatteryOptimizationHelper
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
@@ -44,6 +51,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.util.timing.UIConstants
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AlarmViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.AuthViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.CalendarViewModel
+import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.EigeneWeckerViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.HueViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.MainViewModel
 import com.github.f1rlefanz.cf_alarmfortimeoffice.viewmodel.NavigationViewModel
@@ -418,9 +426,11 @@ fun MainScreen(
         // staende er beim naechsten Oeffnen und im Hue-Bereich ueber etwas, das niemand mehr sieht.
         // #254: Die Typ-Seite zeigt Hue-Fehler in ihrer Karte „Licht“. Beim Betreten und Verlassen
         // wird geraeumt: dort steht nie ein Fehler von anderswo, und ihr eigener folgt niemandem.
+        // #297: dasselbe fuer die Seite eines eigenen Weckers - auch ihre Karte „Licht“ zeigt `HueUiState.error`.
         if ((vorher is NavigationState.HueRuleConfig &&
                 verworfenesEditorFormular(vorher, navigationState) != null) ||
-            vorher is NavigationState.TypSeite || navigationState is NavigationState.TypSeite
+            vorher is NavigationState.TypSeite || navigationState is NavigationState.TypSeite ||
+            vorher is NavigationState.EigenerWeckerSeite || navigationState is NavigationState.EigenerWeckerSeite
         ) {
             hueViewModel.clearError()
         }
@@ -479,6 +489,67 @@ fun MainScreen(
                         onLichtregel = { regelId -> navigationViewModel.navigateToTypLichtregel(state, regelId) },
                         vorlage = state.vorlage,
                         fundCode = state.fundCode
+                    )
+                }
+            }
+
+            is NavigationState.EigenerWeckerSeite -> {
+                // Zurueck (Pfeil, System-Taste ueber den BackHandler oben, „Verwerfen“, Speichern, Loeschen)
+                // loest allein navigateBackFrom() auf - ueber navigateBackNachSpeichern, damit ein spaetes
+                // Ergebnis niemanden zurueckholt, der die Seite laengst verlassen hat. Der Entwurf-Schutz in der
+                // Seite fragt nur vorher. Der SaveableStateProvider haelt den ungespeicherten Entwurf unter der
+                // sitzung (#297 braucht ihn fuer den Ausflug in den Regel-Editor).
+                val eigeneWeckerViewModel: EigeneWeckerViewModel = hiltViewModel()
+                val eigeneWeckerState by eigeneWeckerViewModel.uiState.collectAsStateWithLifecycle()
+                // Karte „Licht (Hue)“ (#297): Bridge-Stand aus der strikten Quelle der Tagesleiste (#253), die
+                // Hue-Fehler und -Ziele aus dem Hue-Teil. Geschrieben wird ueber die KENNUNG des Weckers; danach
+                // laedt die Seite die Liste neu - sonst ginge „Speichern“ mit dem alten `licht` und loeschte die
+                // neue Regel wieder.
+                val hueState by hueViewModel.uiState.collectAsStateWithLifecycle()
+                val lichtQuellen by shiftViewModel.tagesleisteQuellen.collectAsStateWithLifecycle()
+                val lichtWege = WeckerLichtWege(hueViewModel, state.weckerId) { eigeneWeckerViewModel.laden() }
+                editorFormulare.SaveableStateProvider(checkNotNull(state.eigenerWeckerEntwurfSchluessel())) {
+                    EigenerWeckerSeite(
+                        weckerId = state.weckerId,
+                        zustand = eigeneWeckerState,
+                        // Im Scope von MainScreen, nicht im Formular: beim Loeschen verlaesst das Formular die
+                        // Komposition, sobald der Wecker aus der Liste ist, und sein Scope waere schon tot.
+                        onSpeichern = { gespeichert, entwurf ->
+                            coroutineScope.launch {
+                                val ausgang = EigenerWeckerSeiteLogik.speichern(
+                                    gespeichert, entwurf, eigeneWeckerViewModel.uiState, eigeneWeckerViewModel::aendern
+                                )
+                                if (EigenerWeckerSeiteLogik.verlaesstSeite(ausgang)) {
+                                    navigationViewModel.navigateBackNachSpeichern(state)
+                                }
+                            }
+                        },
+                        onLoeschen = { id ->
+                            coroutineScope.launch {
+                                val ausgang = EigenerWeckerSeiteLogik.loeschen(
+                                    id, eigeneWeckerViewModel.uiState, eigeneWeckerViewModel::loeschen
+                                )
+                                if (EigenerWeckerSeiteLogik.verlaesstSeite(ausgang)) {
+                                    navigationViewModel.navigateBackNachSpeichern(state)
+                                }
+                            }
+                        },
+                        onMeldungGesehen = eigeneWeckerViewModel::meldungGesehen,
+                        onZurueck = { navigationViewModel.navigateBackNachSpeichern(state) },
+                        bridge = LichtAbschnittLogik.bridgeStand(lichtQuellen),
+                        licht = LichtAnbindung(
+                            // Ein Ziel-Abgleich gegen die Bridge gibt es fuer eigene Wecker nicht (#310).
+                            unaufgeloest = emptyList(),
+                            fehler = hueState.error,
+                            speichere = lichtWege::speichere,
+                            entferne = lichtWege::entferne,
+                            schliesseFehler = hueViewModel::clearError,
+                            frageZieleAb = {},
+                            // Der Editor fuer genau diese Seite (#297, Entwurf bleibt).
+                            oeffneEditor = { regelId -> navigationViewModel.navigateToTypLichtregel(state, regelId) }
+                        ),
+                        // Ohne eingerichtete Bridge in den Bereich „Philips Hue“ (gleiche Rueckfrage wie Zurueck).
+                        onZurHue = { navigationViewModel.navigateToMainWithTab(MainTab.HUE) }
                     )
                 }
             }
@@ -648,21 +719,42 @@ fun MainScreen(
             }
 
             is NavigationState.HueRuleConfig -> {
-                // Zurueck UND Speichern fuehren zur Typ-Seite, aus der der Editor kam - aufgeloest in
-                // navigateBackFrom(), derselben Stelle wie der BackHandler oben. Der gerenderte Zustand
-                // wird uebergeben. Das Speichern meldet sich erst nach dem Schreiben (#252): navigiert
-                // wird nur, solange der Editor dann noch angezeigt wird.
+                // Zurueck UND Speichern fuehren zur Seite, aus der der Editor kam (Typ-Seite oder Seite eines
+                // eigenen Weckers, #297) - aufgeloest in navigateBackFrom(), derselben Stelle wie der BackHandler
+                // oben. Der gerenderte Zustand wird uebergeben. Das Speichern meldet sich erst nach dem Schreiben
+                // (#252): navigiert wird nur, solange der Editor dann noch angezeigt wird.
                 editorFormulare.SaveableStateProvider(checkNotNull(state.editorFormularSchluessel())) {
-                    com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.HueRuleConfigScreen(
-                        ruleId = state.ruleId,
-                        typId = state.typId,
-                        hueViewModel = hueViewModel,
-                        shiftViewModel = shiftViewModel,
-                        onNavigateBack = { navigationViewModel.navigateBackFrom(state) },
-                        onSaveComplete = { navigationViewModel.navigateBackNachSpeichern(state) },
-                        // Der GERENDERTE Zustand (samt sitzung) ist der Rueckweg aus dem Ort.
-                        onOrtAendern = { navigationViewModel.navigateToOrtFuerTageslicht(state) }
-                    )
+                    when (val herkunft = state.zurueckZu) {
+                        is NavigationState.TypSeite ->
+                            com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.HueRuleConfigScreen(
+                                ruleId = state.ruleId,
+                                typId = herkunft.definitionId,
+                                hueViewModel = hueViewModel,
+                                shiftViewModel = shiftViewModel,
+                                onNavigateBack = { navigationViewModel.navigateBackFrom(state) },
+                                onSaveComplete = { navigationViewModel.navigateBackNachSpeichern(state) },
+                                // Der GERENDERTE Zustand (samt sitzung) ist der Rueckweg aus dem Ort.
+                                onOrtAendern = { navigationViewModel.navigateToOrtFuerTageslicht(state) }
+                            )
+
+                        is NavigationState.EigenerWeckerSeite -> {
+                            val eigeneWeckerViewModel: EigeneWeckerViewModel = hiltViewModel()
+                            val eigeneWeckerState by eigeneWeckerViewModel.uiState.collectAsStateWithLifecycle()
+                            com.github.f1rlefanz.cf_alarmfortimeoffice.ui.screens.hue.HueRuleConfigScreenEigenerWecker(
+                                ruleId = state.ruleId,
+                                weckerId = herkunft.weckerId,
+                                zustand = eigeneWeckerState,
+                                hueViewModel = hueViewModel,
+                                onNavigateBack = { navigationViewModel.navigateBackFrom(state) },
+                                // Erst die Liste neu laden, dann zurueck (`WeckerLichtWege`): die Seite haelt sonst
+                                // das alte `licht`, und ein schnelles „Speichern“ loeschte die Regel wieder.
+                                onSaveComplete = WeckerLichtWege(hueViewModel, herkunft.weckerId) {
+                                    eigeneWeckerViewModel.laden()
+                                }.nachEditor { navigationViewModel.navigateBackNachSpeichern(state) },
+                                onOrtAendern = { navigationViewModel.navigateToOrtFuerTageslicht(state) }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -720,6 +812,10 @@ fun MainScreen(
                     onShowEventList = { navigationViewModel.navigateToEventList(state.selectedTab) },
                     // Nicht zuordenbares Lampen-Ziel (#255): die Seite des Typs, der die Regel traegt.
                     onShowTypSeite = { id -> navigationViewModel.navigateToTypSeite(id, state.selectedTab) },
+                    // Die feste Zeile „Ohne Kalendereintrag“ aus dem aufgeklappten Tag (#290): derselbe Herkunfts-Tab.
+                    onShowOhneEintragSeite = { navigationViewModel.navigateToOhneEintragSeite(state.selectedTab) },
+                    // Tipp auf einen eigenen Wecker in der Liste (#296): seine Seite, Zurueck in diesen Tab.
+                    onShowEigenerWecker = { id -> navigationViewModel.navigateToEigenerWecker(id, state.selectedTab) },
                     onShowHueSettings = { navigationViewModel.navigateToHueSettings() },
                     onShowDndSettings = { navigationViewModel.navigateToDndSettings() },
                     onShowOrtFuerTageslicht = {

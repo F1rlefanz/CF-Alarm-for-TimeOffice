@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -358,11 +359,11 @@ internal object LeistenFarben {
 
 // Hoehe und Lage der Spuren auf der Leiste in dp (Prototyp `.strip`, `.l-*`); der Weckpunkt ist ein
 // Strich ueber die ganze Hoehe und hat keine eigene Zeile.
-private const val LEISTE_HOEHE_DP = 66f
-private const val BALKEN_HOEHE_DP = 9f
-private const val MIN_BREITE_ANTEIL = 0.006f
+internal const val LEISTE_HOEHE_DP = 66f
+internal const val BALKEN_HOEHE_DP = 9f
+internal const val MIN_BREITE_ANTEIL = 0.006f
 
-private fun zeileDp(spur: Spur): Float? = when (spur) {
+internal fun zeileDp(spur: Spur): Float? = when (spur) {
     Spur.EINTRAG -> 5f
     Spur.DIMMEN -> 17f
     Spur.NICHT_STOEREN -> 29f
@@ -544,6 +545,25 @@ private fun Legende(dunkel: Boolean) {
     }
 }
 
+/**
+ * Ein Balken einer Spur auf der Leiste: ab [links] (Pixel) mit der Laenge [laenge], in der Zeile seiner Spur.
+ * Geteilt mit den Tagesbaendern des Bereichs „Wecker“ (#289), damit beide Leisten dieselbe Zeichnung haben.
+ * Die Ruf-Abfrage ist gestrichelt (Prototyp `.l-ruf`: 6 dp Strich, 4 dp Luecke) - sie ist ein Raster, kein Zustand.
+ */
+internal fun DrawScope.zeichneBalken(spur: Spur, farbe: Color, links: Float, laenge: Float) {
+    val zeile = zeileDp(spur) ?: return
+    val dp = density
+    if (spur == Spur.RUF_ABFRAGE) {
+        var x = links
+        while (x < links + laenge) {
+            drawRect(farbe, Offset(x, zeile * dp), Size(minOf(6f * dp, links + laenge - x), BALKEN_HOEHE_DP * dp))
+            x += 10f * dp
+        }
+    } else {
+        drawRoundRect(farbe, Offset(links, zeile * dp), Size(laenge, BALKEN_HOEHE_DP * dp), CornerRadius(5 * dp))
+    }
+}
+
 /** Die Leiste selbst: ein Streifen mit einer Zeile je Spur und dem Weckpunkt als Strich (Prototyp `.strip`). */
 @Composable
 private fun Leiste(leiste: Tagesleiste, dunkel: Boolean) {
@@ -563,20 +583,10 @@ private fun Leiste(leiste: Tagesleiste, dunkel: Boolean) {
             drawRect(gitter, Offset(breite * i / 8f - 0.5f * dp, 0f), Size(1f * dp, size.height))
         }
         leiste.balken.forEach { balken ->
-            val zeile = zeileDp(balken.spur) ?: return@forEach
+            if (zeileDp(balken.spur) == null) return@forEach
             val links = breite * balken.vonMin / TAGESLEISTE_MIN
             val laenge = max(breite * MIN_BREITE_ANTEIL, breite * (balken.bisMin - balken.vonMin) / TAGESLEISTE_MIN)
-            val farbe = farben.getValue(balken.spur)
-            if (balken.spur == Spur.RUF_ABFRAGE) {
-                // Gestrichelt (Prototyp `.l-ruf`): 6 dp Strich, 4 dp Luecke - die Abfrage ist ein Raster, kein Zustand.
-                var x = links
-                while (x < links + laenge) {
-                    drawRect(farbe, Offset(x, zeile * dp), Size(minOf(6f * dp, links + laenge - x), BALKEN_HOEHE_DP * dp))
-                    x += 10f * dp
-                }
-            } else {
-                drawRoundRect(farbe, Offset(links, zeile * dp), Size(laenge, BALKEN_HOEHE_DP * dp), CornerRadius(5 * dp))
-            }
+            zeichneBalken(balken.spur, farben.getValue(balken.spur), links, laenge)
         }
         leiste.weckpunkte.forEach { wecker ->
             drawRect(

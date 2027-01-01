@@ -9,6 +9,13 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.util.BatteryOptimizationHelper
  */
 sealed class NavigationState {
 
+    /**
+     * Eine Seite, von der der Regel-Editor ([HueRuleConfig]) aufgeht und zu der er zurueckkehrt (SPEC E8, E12):
+     * die Typ-Seite (#252) und die Seite eines eigenen Weckers (#297). Die Lichtregel haengt dann an genau
+     * diesem Typ bzw. Wecker; es gibt keinen Editor ohne eine solche Seite.
+     */
+    sealed class LichtregelSeite : NavigationState()
+
     // Haupt-Screens
     data class MainContent(val selectedTab: MainTab = MainTab.HOME) : NavigationState()
     data class CalendarSelection(val returnToTab: MainTab = MainTab.HOME) : NavigationState()
@@ -36,7 +43,7 @@ sealed class NavigationState {
         val vorlage: ShiftDefinition? = null,
         val fundCode: String? = null,
         val sitzung: Long = 0
-    ) : NavigationState()
+    ) : LichtregelSeite()
 
     /**
      * Die Typ-Seite der festen Zeile „Ohne Kalendereintrag“ (#191, SPEC E5/3.3 Punkt 2), erreichbar nur
@@ -45,6 +52,23 @@ sealed class NavigationState {
      * schreibt beim Tippen. Zurueck fuehrt in die Typ-Liste (NavigationViewModel.rueckwegZiel).
      */
     data class OhneEintragSeite(val returnToTab: MainTab = MainTab.SETTINGS) : NavigationState()
+
+    /**
+     * Die Seite eines eigenen Weckers (Umbau Etappe 6, #296): Name, Termin, Weckzeit, „Bildschirm dimmen“ und
+     * „Nicht stoeren“ eines Weckers OHNE Schicht, erreichbar aus der Liste im Bereich Wecker. Zurueck fuehrt
+     * dorthin zurueck ([returnToTab], Standard WECKER) - ausdruecklich in `rueckwegZiel`, nicht ueber `else`.
+     * [weckerId] ist die stabile Kennung des Weckers, nie sein Name.
+     *
+     * [sitzung] wie an der [TypSeite]: Schluessel, unter dem MainScreen den ungespeicherten Entwurf haelt
+     * ([eigenerWeckerEntwurfSchluessel]); jedes frische Oeffnen bekommt vom NavigationViewModel eine neue.
+     * Gehoert NICHT zum Typ-Bereich ([imTypBereich]): die Typ-Liste ist hier nicht im Spiel. Von hier geht seit
+     * #297 der Regel-Editor auf ([HueRuleConfig]) und kehrt mit derselben [sitzung] zurueck.
+     */
+    data class EigenerWeckerSeite(
+        val weckerId: String,
+        val returnToTab: MainTab = MainTab.WECKER,
+        val sitzung: Long = 0
+    ) : LichtregelSeite()
 
     // Onboarding-Screens
     data class BatteryExemption(val returnToTab: MainTab = MainTab.HOME) : NavigationState()
@@ -56,21 +80,25 @@ sealed class NavigationState {
     ) : NavigationState()
 
     // Hue-Screens
-    // Der Regel-Editor oeffnet nur von einer Typ-Seite (#252, #255, SPEC E8): [zurueckZu] ist genau
-    // diese Seite samt sitzung. Dorthin fuehren Zurueck und Speichern, und ihr Entwurf bleibt solange
-    // abgelegt. Gesetzt nur von NavigationAction.NavigateToTypLichtregel. Aufgeloest wird der Rueckweg
-    // an genau EINER Stelle, NavigationViewModel.navigateBackFrom().
+    // Der Regel-Editor oeffnet nur von einer Typ-Seite (#252, #255, SPEC E8) oder von der Seite eines eigenen
+    // Weckers (#297, SPEC E12): [zurueckZu] ist genau diese Seite samt sitzung. Dorthin fuehren Zurueck und
+    // Speichern, und ihr Entwurf bleibt solange abgelegt. Gesetzt nur von
+    // NavigationAction.NavigateToTypLichtregel. Aufgeloest wird der Rueckweg an genau EINER Stelle,
+    // NavigationViewModel.navigateBackFrom().
     //
     // sitzung (#140): Schluessel des SaveableStateProvider in MainScreen. Jedes frische Oeffnen
     // bekommt vom NavigationViewModel eine neue (frisches Formular); der Umweg ueber
     // OrtFuerTageslicht kehrt mit DERSELBEN zurueck (Eingabe bleibt). Siehe editorFormularSchluessel.
     data class HueRuleConfig(
-        val zurueckZu: TypSeite,
+        val zurueckZu: LichtregelSeite,
         val ruleId: String? = null,
         val sitzung: Long = 0
     ) : NavigationState() {
-        /** Der Typ, an dem die Regel haengt: der der Seite, aus der der Editor kam. */
-        val typId: String get() = zurueckZu.definitionId
+        /** Der Typ, an dem die Regel haengt - `null`, wenn der Editor von einem eigenen Wecker kam. */
+        val typId: String? get() = (zurueckZu as? TypSeite)?.definitionId
+
+        /** Der eigene Wecker, an dem die Regel haengt - `null`, wenn der Editor von einer Typ-Seite kam. */
+        val weckerId: String? get() = (zurueckZu as? EigenerWeckerSeite)?.weckerId
     }
     data class HueSettings(val returnToTab: MainTab = MainTab.HUE) : NavigationState()
 
@@ -123,12 +151,27 @@ fun NavigationState.typEntwurfSchluessel(): String? = when (this) {
 }
 
 /**
+ * Schluessel, unter dem MainScreen den ungespeicherten Entwurf der Seite eines eigenen Weckers ablegt (#296) -
+ * oder `null`. Der Regel-Editor am Wecker und der Ort-Bildschirm daraus tragen den Schluessel der Seite, aus der
+ * sie kamen (#297, wie [typEntwurfSchluessel]): solange der Nutzer dort ist, wird der Entwurf noch gebraucht.
+ * Bewusst NICHT in [typEntwurfSchluessel]: sonst waere die Seite ueber [imTypBereich] Teil des Typ-Bereichs.
+ */
+fun NavigationState.eigenerWeckerEntwurfSchluessel(): String? = when (this) {
+    is NavigationState.EigenerWeckerSeite -> "eigener-wecker-$sitzung"
+    is NavigationState.HueRuleConfig -> zurueckZu.eigenerWeckerEntwurfSchluessel()
+    is NavigationState.OrtFuerTageslicht -> zurueckZu.eigenerWeckerEntwurfSchluessel()
+    else -> null
+}
+
+/**
  * Alles, was der Wechsel [vorher] -> [jetzt] in der Ablage endgueltig verwaist: das Formular des
- * Regel-Editors ([verworfenesEditorFormular]) und der Entwurf der Typ-Seite.
+ * Regel-Editors ([verworfenesEditorFormular]), der Entwurf der Typ-Seite und der der Seite eines
+ * eigenen Weckers.
  */
 fun verworfeneAblagen(vorher: NavigationState?, jetzt: NavigationState): List<String> = listOfNotNull(
     verworfenesEditorFormular(vorher, jetzt),
-    vorher?.typEntwurfSchluessel()?.takeIf { it != jetzt.typEntwurfSchluessel() }
+    vorher?.typEntwurfSchluessel()?.takeIf { it != jetzt.typEntwurfSchluessel() },
+    vorher?.eigenerWeckerEntwurfSchluessel()?.takeIf { it != jetzt.eigenerWeckerEntwurfSchluessel() }
 )
 
 /**
@@ -169,12 +212,20 @@ sealed class NavigationAction {
     data class NavigateToOhneEintragSeite(val fromTab: MainTab = MainTab.SETTINGS) : NavigationAction()
 
     /**
-     * Der Regel-Editor fuer den Typ der Seite [herkunft] (#252, SPEC 3.3 Punkt 8); [ruleId] `null`
-     * heisst neue Regel. [herkunft] ist der GERENDERTE Zustand der Typ-Seite.
+     * Der Regel-Editor fuer die Seite [herkunft] (#252, SPEC 3.3 Punkt 8; seit #297 auch die Seite eines eigenen
+     * Weckers, SPEC E12); [ruleId] `null` heisst neue Regel. [herkunft] ist der GERENDERTE Zustand dieser Seite.
+     * Der Name sagt „Typ“ aus der Zeit vor #297 - es bleibt die EINZIGE Aktion in einen Editor (ein Test haelt
+     * das fest: kein Weg in einen Editor ohne Typ oder Wecker).
      */
     data class NavigateToTypLichtregel(
-        val herkunft: NavigationState.TypSeite,
+        val herkunft: NavigationState.LichtregelSeite,
         val ruleId: String? = null
+    ) : NavigationAction()
+
+    /** Die Seite des eigenen Weckers [weckerId] (#296), aus der Liste im Bereich Wecker. */
+    data class NavigateToEigenerWecker(
+        val weckerId: String,
+        val fromTab: MainTab = MainTab.WECKER
     ) : NavigationAction()
 
     // Onboarding Navigation Actions

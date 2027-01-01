@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.annotation.VisibleForTesting
 import com.github.f1rlefanz.cf_alarmfortimeoffice.alarm.GeklingelteWeckzeiten
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.FreieTageStore
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IShiftConfigRepository
@@ -60,13 +61,28 @@ class DimScheduleUseCase @Inject constructor(
      * das braucht; das Entsperr-Gate sitzt in der Implementierung (`stand()` liest vor der ersten
      * Entsperrung nichts).
      */
-    private val tageslicht: TageslichtQuelle
+    private val tageslicht: TageslichtQuelle,
+    /**
+     * Die eigenen Wecker (#293) - ihre Fenster liefert [TypDimmQuelle], gelesen wird hier, STRIKT;
+     * das ist die einzige Stelle, an der Fenster eigener Wecker entstehen. „Nicht stoeren“ liest die
+     * Liste zusaetzlich selbst, aber nur fuer seinen Schalter „Solange gedimmt wird“, nie fuer Fenster
+     * (Betreuer-Entscheidung #293, Option A).
+     *
+     * `null` heisst nur: in einem Unit-Test nicht mitgegeben (die vielen bestehenden Tests bauen den
+     * Use-Case ohne ihn) - dann gibt es keine eigenen Wecker. Hilt gibt immer den echten Store.
+     */
+    private val eigeneWeckerStore: EigeneWeckerStore? = null
 ) {
     companion object {
         const val ACTION_TICK = "com.github.f1rlefanz.cf_alarmfortimeoffice.DIM_SCHED_TICK"
         private const val REQ_TICK = 7710
         /** Planungshorizont, EINE Quelle: [DimWindowResolver.KONFLIKT_HORIZONT_TAGE]. */
         private const val HORIZON_DAYS = DimWindowResolver.KONFLIKT_HORIZONT_TAGE
+        /**
+         * Rand (Tage) um den Horizont, aus dem die Vorkommen eigener Wecker geholt werden - der
+         * Resolver nimmt davon nur die Tage seiner Schleife (einen Tag zurueck bis zum Horizont).
+         */
+        private const val EIGENE_RAND_TAGE = 2L
         /** Retry-Abstand, wenn der Alarm-Bestand gerade NICHT lesbar war (transienter Fehler). */
         private const val RETRY_MS = 15 * 60_000L
 
@@ -423,10 +439,20 @@ class DimScheduleUseCase @Inject constructor(
             Logger.w(LogTags.DIMMER, "Schicht-Konfiguration nicht lesbar - kein Dimming, Retry (${e.javaClass.simpleName})")
             return Windows(emptyList(), alarmReadFailed = true, anySourceEnabled = true)
         }
-        val quelle = TypDimmQuelle(config, vorgabeWaerme = prefs.warmthNow())
-        // Kein Typ und nicht die feste Zeile hat ein wirksames Fenster: nichts zu dimmen, und die
-        // Kette darf sich abbestellen (self-cleaning). Jede Aenderung an einem Typ armiert neu
-        // (`ShiftViewModel.updateShiftConfig` -> `ZeitkettenArmierer`), ebenso die Migration.
+        // DIE EIGENEN WECKER (#293), gleich nach der Konfiguration und ebenso STRIKT: ein Lesefehler
+        // (vor der Entsperrung, ein unlesbarer Eintrag) wird behandelt wie der der Konfiguration -
+        // kein Dimmen, 15-min-Retry -, nie als "keine eigenen Wecker". Sonst liefe an einem Tag, an
+        // dem ein eigener Wecker die Regel stellt, still das Fenster eines Typs (Festlegung #293:
+        // Richtung der Degradation wie beim Dimmer, aus).
+        val eigeneWecker = eigeneWeckerStore?.lesen()?.getOrElse { e ->
+            Logger.w(LogTags.DIMMER, "Eigene Wecker nicht lesbar - kein Dimming, Retry (${e.javaClass.simpleName})")
+            return Windows(emptyList(), alarmReadFailed = true, anySourceEnabled = true)
+        }.orEmpty()
+        val quelle = TypDimmQuelle(config, vorgabeWaerme = prefs.warmthNow(), eigeneWecker = eigeneWecker)
+        // Kein Typ, nicht die feste Zeile und kein aktiver eigener Wecker hat ein wirksames Fenster:
+        // nichts zu dimmen, und die Kette darf sich abbestellen (self-cleaning). Jede Aenderung an
+        // einem Typ armiert neu (`ShiftViewModel.updateShiftConfig` -> `ZeitkettenArmierer`), ebenso
+        // die Migration und jedes Schreiben eines eigenen Weckers (`EigeneWeckerUseCase`).
         if (!quelle.hatWirksamesFenster) return Windows(emptyList(), alarmReadFailed = false, anySourceEnabled = false)
 
         val alarmsResult = alarmUseCase.getAllAlarms()
@@ -500,10 +526,22 @@ class DimScheduleUseCase @Inject constructor(
         // jede spaetere Neuberechnung oeffnete die Nacht erneut bis zur Uhrzeit-Grenze (Fairphone:
         // Update um 05:36 nach dem 05:30-Wecker, gedimmt bis 07:00). Der Merker haelt sie so lange
         // vor wie die Schichtspannen ihre Weckzeiten. Hergang an [GeklingelteWeckzeiten].
+        //
+        // EIGENE WECKER (#293) dagegen stellen an den Tagen ihrer Vorkommen die Regel wie ein Eintrag
+        // (siehe TypDimmQuelle) - verankert an ihrem Weckzeitpunkt. Der steht deshalb auch in der
+        // Zeitleiste: ein Fenster "bis zum Wecker" endet daran auch dann, wenn das Vorkommen schon
+        // verstrichen ist (der Alarm-Bestand kennt es dann nicht mehr) oder noch nicht gestellt wurde.
+        val heute = LocalDate.now(zone)
+        val eigene = quelle.eigeneEintraege(
+            von = heute.minusDays(EIGENE_RAND_TAGE).atStartOfDay(zone).toInstant(),
+            bis = heute.plusDays(HORIZON_DAYS + EIGENE_RAND_TAGE).atStartOfDay(zone).toInstant(),
+            zone = zone
+        )
         val weckzeiten = (
             spans.map { it.alarmTriggerTime } +
                 alarms.map { it.triggerTime } +
-                GeklingelteWeckzeiten.lies(context)
+                GeklingelteWeckzeiten.lies(context) +
+                eigene.map { it.slot.triggerTime }
             )
             .distinct()
             .sorted()
@@ -511,13 +549,14 @@ class DimScheduleUseCase @Inject constructor(
         val spannen = DimWindowResolver.buildRuleSpansMitHerkunft(
             alarms = slots,
             horizonDays = HORIZON_DAYS,
-            today = LocalDate.now(zone),
+            today = heute,
             zone = zone,
             ruleForShift = quelle::fuerSchicht,
             ruleForFreeDay = quelle::fuerFreienTag,
             weckzeiten = weckzeiten,
             mitWeckzeitNachlauf = mitWeckzeitNachlauf,
             hellZeitpunkt = hellZeitpunktFuer(quelle.regeln, mitWeckzeitNachlauf),
+            eigene = eigene,
         )
 
         return Windows(spannen, alarmReadFailed = false, anySourceEnabled = true, typFensterVorhanden = true)

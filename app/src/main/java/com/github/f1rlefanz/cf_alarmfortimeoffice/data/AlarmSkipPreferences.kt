@@ -30,4 +30,12 @@ object AlarmSkipPreferences {
      * Fehlerquelle.
      */
     val SKIPPED_MANUAL_ALARM = stringPreferencesKey("skipped_manual_alarm")
+
+    /**
+     * Der uebersprungene Wecker hatte keinen Termin (`AlarmSkipState.skippedAlarmOhneTermin`, #309).
+     * Nur bei `true` gespeichert, sonst entfernt - wie [SKIPPED_MANUAL_ALARM]. Ein Skip schreibt
+     * ihn also immer (setzen oder entfernen), ein Rest aus einem frueheren Skip wirkt nicht nach.
+     * Dieselbe Schluesselgruppe, derselbe Abraeumer (`clearSkipStatus()`).
+     */
+    val SKIPPED_ALARM_OHNE_TERMIN = booleanPreferencesKey("skipped_alarm_ohne_termin")
 }

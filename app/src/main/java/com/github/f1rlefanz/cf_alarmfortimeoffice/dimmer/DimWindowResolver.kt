@@ -97,7 +97,20 @@ object DimWindowResolver {
 
         /** Ein Tag ohne Schichtspanne - es gilt die feste Zeile „Ohne Kalendereintrag“. */
         data object OhneSchicht : SpanHerkunft
+
+        /**
+         * Ein Tag, an dem das Vorkommen eines eigenen Weckers die Regel stellt (#293); [id] ist die
+         * Kennung des Weckers (`EigenerWecker.id`), nie sein Name.
+         */
+        data class EigenerWecker(val id: String) : SpanHerkunft
     }
+
+    /**
+     * Ein Vorkommen eines eigenen Weckers als Eingabe an [buildRuleSpansMitHerkunft] (#293), gebaut
+     * von `TypDimmQuelle.eigeneEintraege`: [slot] traegt den Weckzeitpunkt als Anker (kein
+     * Dienstende), [rule] die Fenster des Weckers, [weckerId] seine Kennung fuer die Herkunft.
+     */
+    data class EigenerEintrag(val slot: AlarmSlot, val rule: DimRule, val weckerId: String)
 
     /**
      * Eine [DimSpan] samt [SpanHerkunft]. Bewusst ein Umschlag statt eines Felds in [DimSpan]: deren
@@ -436,8 +449,10 @@ object DimWindowResolver {
         weckzeiten: List<Long> = emptyList(),
         mitWeckzeitNachlauf: Boolean = true,
         hellZeitpunkt: HellZeitpunkt = OHNE_TAGESLICHT,
+        eigene: List<EigenerEintrag> = emptyList(),
     ): List<HerkunftSpan> {
         val byDate = slotsByDate(alarms, zone)
+        val eigeneByDate = eigeneNachTag(eigene, zone)
         // Aufsteigend sortiert, weil [endeAnWeckzeitSonstUhrzeit] die FRUEHESTE passende Weckzeit
         // per firstOrNull sucht. Hier einmal statt in jeder Fenster-Aufloesung erneut.
         val sortierteWeckzeiten = weckzeiten.sorted()
@@ -448,8 +463,12 @@ object DimWindowResolver {
         for (i in -LOOKBACK_DAYS until horizonDays.toLong()) {
             val date = today.plusDays(i)
             val shifts = byDate[date].orEmpty()
+            // Vorkommen eigener Wecker (#293): sie stehen neben den Schichten des Tages und laufen
+            // durch DIESELBE Auswahl [regelFuerTag] - kein neuer Vorrang. Ohne sie ist alles hier
+            // wortgleich der Schichtpfad.
+            val eigeneAmTag = eigeneByDate[date].orEmpty()
 
-            if (shifts.isEmpty()) {
+            if (shifts.isEmpty() && eigeneAmTag.isEmpty()) {
                 // Freier Tag - unveraendert: FREI schlaegt UNIVERSAL, sonst nichts.
                 val freeRule = ruleForFreeDay() ?: continue
                 for ((i, w) in freeRule.windows.withIndex()) {
@@ -468,7 +487,7 @@ object DimWindowResolver {
             // Die Auswahl selbst steckt in [regelFuerTag] - dieselbe Funktion beantwortet auch
             // [findRuleConflicts] fuer die Oberflaeche, damit Anzeige und Wirkung nicht
             // auseinanderlaufen koennen.
-            val wahl = regelFuerTag(shifts, ruleForShift) ?: continue
+            val wahl = regelFuerTag(shifts, ruleForShift, eigeneAmTag) ?: continue
 
             // Gesammelt statt sofort geloggt: diese Schleife laeuft ueber den ganzen Horizont und
             // bei JEDEM Tick sowie nach jedem Setter erneut - eine Zeile je Konflikttag waere
@@ -481,10 +500,13 @@ object DimWindowResolver {
             // der die Regel verankert ist - Nachbartage mit DERSELBEN Schicht bilden den Block.
             // Bewusst ueber `byDate` (alle bekannten Slots), nicht ueber die Horizont-Schleife:
             // der Vortag von `today - LOOKBACK_DAYS` entscheidet mit, ob heute der erste Tag ist.
-            val position = blockpositionFuerTag(date, wahl.anker.shiftName, byDate)
-            val herkunft = SpanHerkunft.Schicht(wahl.anker.shiftName)
+            // Ein eigener Wecker hat keinen Schicht-Block: seine Fenster gelten an jedem Vorkommen
+            // (wie FREI-Regeln das Feld ignorieren).
+            val position = if (wahl.eigenerWeckerId != null) null else blockpositionFuerTag(date, wahl.anker.shiftName, byDate)
+            val herkunft = wahl.eigenerWeckerId?.let { SpanHerkunft.EigenerWecker(it) }
+                ?: SpanHerkunft.Schicht(wahl.anker.shiftName)
             for ((i, w) in wahl.rule.windows.withIndex()) {
-                if (position !in w.blockPositionen) continue
+                if (position != null && position !in w.blockPositionen) continue
                 resolveWindowForDate(ohneNachlaufFalls(w, mitWeckzeitNachlauf), date, wahl.anker, zone, sortierteWeckzeiten, hellZeitpunkt)
                     ?.let {
                         out += HerkunftSpan(
@@ -541,14 +563,17 @@ object DimWindowResolver {
         today: LocalDate,
         zone: ZoneId,
         ruleForShift: (String) -> DimRule?,
+        eigene: List<EigenerEintrag> = emptyList(),
     ): List<RuleConflict> {
         val byDate = slotsByDate(alarms, zone)
+        val eigeneByDate = eigeneNachTag(eigene, zone)
         val out = mutableListOf<RuleConflict>()
         for (i in 0 until horizonDays.toLong()) {
             val date = today.plusDays(i)
             val shifts = byDate[date].orEmpty()
-            if (shifts.isEmpty()) continue
-            val wahl = regelFuerTag(shifts, ruleForShift) ?: continue
+            val eigeneAmTag = eigeneByDate[date].orEmpty()
+            if (shifts.isEmpty() && eigeneAmTag.isEmpty()) continue
+            val wahl = regelFuerTag(shifts, ruleForShift, eigeneAmTag) ?: continue
             if (wahl.verdraengteRegelIds.isEmpty()) continue
             out += RuleConflict(date, wahl.rule.id, wahl.verdraengteRegelIds)
         }
@@ -563,7 +588,9 @@ object DimWindowResolver {
     private data class Tagesregel(
         val anker: AlarmSlot,
         val rule: DimRule,
-        val verdraengteRegelIds: List<String>
+        val verdraengteRegelIds: List<String>,
+        /** Gesetzt, wenn die Regel die eines eigenen Weckers ist (#293) - dann ist [anker] sein Vorkommen. */
+        val eigenerWeckerId: String? = null
     )
 
     /**
@@ -571,9 +598,23 @@ object DimWindowResolver {
      * [buildRuleSpans] (Wirkung) als auch [findRuleConflicts] (Anzeige) benutzen. Siehe die
      * Punkte 1-4 im KDoc von [buildRuleSpans] fuer die Begruendung jedes Schritts.
      */
-    private fun regelFuerTag(shifts: List<AlarmSlot>, ruleForShift: (String) -> DimRule?): Tagesregel? {
-        val treffer: List<Pair<AlarmSlot, DimRule>> =
+    private fun regelFuerTag(
+        shifts: List<AlarmSlot>,
+        ruleForShift: (String) -> DimRule?,
+        eigene: List<EigenerEintrag> = emptyList()
+    ): Tagesregel? {
+        val schichtTreffer: List<Pair<AlarmSlot, DimRule>> =
             shifts.mapNotNull { slot -> ruleForShift(slot.shiftName)?.let { slot to it } }
+        // Eigene Wecker (#293) reihen sich nach ihrem Weckzeitpunkt ein; bei gleicher Minute steht die
+        // Schicht vorn, eigene untereinander nach Kennung - deterministisch, unabhaengig von der
+        // Eingabereihenfolge. Die Sortierung ist stabil: die Schichten behalten ihre Vorsortierung
+        // ([slotsByDate]); ohne eigene bleibt die Liste ohnehin unveraendert.
+        val treffer: List<Pair<AlarmSlot, DimRule>> = if (eigene.isEmpty()) schichtTreffer else {
+            val eigeneSortiert = eigene.sortedWith(compareBy({ it.slot.triggerTime }, { it.weckerId }))
+            (schichtTreffer.map { Triple(it.first, it.second, false) } + eigeneSortiert.map { Triple(it.slot, it.rule, true) })
+                .sortedWith(compareBy({ it.first.triggerTime }, { it.third }))
+                .map { it.first to it.second }
+        }
 
         // (1) Eine gefundene Regel OHNE Fenster ist die Nachtdienst-Ausnahme und gilt fuer den
         // ganzen Tag. Sie muss auch dann greifen, wenn eine ANDERE Schicht desselben Tages eine
@@ -590,8 +631,13 @@ object DimWindowResolver {
         // siehe [slotsByDate]); jede andere getroffene Regel des Tages ist verdraengt.
         val (anker, rule) = massgeblich.first()
         val verdraengt = massgeblich.map { (_, r) -> r.id }.distinct().filter { it != rule.id }
-        return Tagesregel(anker, rule, verdraengt)
+        val eigenerWecker = eigene.firstOrNull { it.slot === anker }?.weckerId
+        return Tagesregel(anker, rule, verdraengt, eigenerWecker)
     }
+
+    /** Die Vorkommen eigener Wecker je Kalendertag ihres Weckzeitpunkts. */
+    private fun eigeneNachTag(eigene: List<EigenerEintrag>, zone: ZoneId): Map<LocalDate, List<EigenerEintrag>> =
+        eigene.groupBy { Instant.ofEpochMilli(it.slot.triggerTime).atZone(zone).toLocalDate() }
 
     /**
      * Gilt ein Dimmer-Korrektur-Override (Feature C) noch? Er ist an [DimOverlayPrefs.Override.windowEnd]

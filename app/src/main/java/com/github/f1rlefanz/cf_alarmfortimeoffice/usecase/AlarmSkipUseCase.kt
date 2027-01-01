@@ -1,5 +1,6 @@
 package com.github.f1rlefanz.cf_alarmfortimeoffice.usecase
 
+import com.github.f1rlefanz.cf_alarmfortimeoffice.eigenewecker.EigeneWeckerAbgleicher
 import com.github.f1rlefanz.cf_alarmfortimeoffice.error.SafeExecutor
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmSkipState
@@ -12,6 +13,7 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.ManualAlarm
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.interfaces.SkipProcessResult
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.LogTags
 import com.github.f1rlefanz.cf_alarmfortimeoffice.util.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -51,7 +53,11 @@ class SkipRolledBackException(
 class AlarmSkipUseCase @Inject constructor(
     private val alarmSkipRepository: IAlarmSkipRepository,
     private val alarmRepository: IAlarmRepository,
-    private val alarmManagerService: AlarmManagerService
+    private val alarmManagerService: AlarmManagerService,
+    // #291: „Doch wecken“ stellt ein uebersprungenes eigenes Vorkommen selbst wieder (siehe
+    // [cancelSkip]). `dagger.Lazy`, weil der Abgleich seinerseits den Skip-Zustand liest - beim Bau
+    // wird nichts aufgeloest. Default nur fuer die Tests, die diesen UseCase bauen.
+    private val eigeneWeckerAbgleich: dagger.Lazy<EigeneWeckerAbgleicher> = dagger.Lazy { EigeneWeckerAbgleicher.KEINER }
 ) : IAlarmSkipUseCase {
 
     companion object {
@@ -166,10 +172,15 @@ class AlarmSkipUseCase @Inject constructor(
                 } else {
                     null
                 }
+                // `ohneTermin` (#309) fuer JEDE Wecker-Art aus der fehlenden Kalender-Kennung, nicht
+                // aus einem Praefix: ein eigener Wecker hat keinen Schnappschuss, ist aber genauso
+                // ein Wecker ohne Termin. Ohne das Merkmal stellte das Weckzeit-Kriterium des Gates
+                // eine Schicht zur selben Minute stumm (AlarmUseCase.istUebersprungen).
                 alarmSkipRepository.setNextAlarmSkipped(
                     alarmId = nextAlarm.id,
                     triggerTime = nextAlarm.triggerTime,
-                    manualAlarmSnapshot = manualSnapshot
+                    manualAlarmSnapshot = manualSnapshot,
+                    ohneTermin = nextAlarm.eventId.isEmpty()
                 ).getOrThrow()
             
                 // 3. Systemalarm SOFORT löschen für direktes User-Feedback
@@ -249,8 +260,32 @@ class AlarmSkipUseCase @Inject constructor(
         return ruecknahme?.let { Result.failure(it) } ?: ergebnis
     }
 
-    override suspend fun cancelSkip(): Result<Unit> = 
-        alarmSkipRepository.clearSkipStatus()
+    /**
+     * Raeumt den Skip-Zustand und gleicht DANACH die eigenen Wecker ab (#291): ein uebersprungenes
+     * Vorkommen ist geloescht ([skipNextAlarm]), und die Aufrufer von `syncAlarms()` steigen bei
+     * leerer oder unvollstaendiger Eventliste vorher aus - ohne diesen Aufruf kaeme es offline erst
+     * mit der naechsten 6h-Wartung zurueck.
+     *
+     * - Abgeglichen wird nur nach ERFOLGREICHEM Raeumen: solange der Merker steht, stellte der
+     *   Abgleich das Vorkommen ohnehin nicht.
+     * - Die Rueckgabe bleibt das Ergebnis des Raeumens; der Abgleich protokolliert sich selbst.
+     * - Raeumen und Abgleich laufen zusammen unabbrechbar: der Merker ist weg, sobald das Raeumen
+     *   gelungen ist - ein Abbruch dazwischen liesse das Vorkommen bis zur naechsten Wartung fehlen.
+     * - Keiner der Aufrufer (AlarmViewModel, TagFreigabeUseCase) haelt dabei eine Sperre, und der
+     *   Abgleich nimmt `alarmSyncMutex` nie.
+     */
+    override suspend fun cancelSkip(): Result<Unit> = withContext(NonCancellable) {
+        alarmSkipRepository.clearSkipStatus().onSuccess {
+            try {
+                eigeneWeckerAbgleich.get().abgleichen("Doch wecken")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // abgleichen() wirft nie; das hier faengt nur einen Fehler beim Aufloesen der Abhaengigkeit.
+                Logger.w(LogTags.ALARM_SKIP, "⚠️ Doch wecken: eigene Wecker nicht abgeglichen", e)
+            }
+        }
+    }
     
     override suspend fun checkAndProcessSkip(alarmId: Int): Result<SkipProcessResult> = 
         SafeExecutor.safeExecute("AlarmSkipUseCase.checkAndProcessSkip") {

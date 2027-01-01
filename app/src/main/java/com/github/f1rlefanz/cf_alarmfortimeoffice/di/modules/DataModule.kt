@@ -34,7 +34,8 @@ import javax.inject.Singleton
 // corruptionHandler: Ohne ihn blockiert eine beschädigte preferences_pb NICHT nur jedes Lesen,
 // sondern auch jedes Schreiben (DataStore liest vor jedem Write erneut) — und zwar dauerhaft, weil
 // die kaputte Datei liegen bleibt. Im "settings"-Store liegen Alarme, Master-Pause, AlarmPrefs,
-// Skip-Zustand, Dimmer- und DND-Konfiguration: ein Defekt hätte den Wecker reboot-fest stumm
+// Skip-Zustand, Dimmer- und DND-Konfiguration und die eigenen Wecker (`EigeneWeckerStore`, #286):
+// ein Defekt hätte den Wecker reboot-fest stumm
 // gelassen, ohne jede Selbstheilung außer "App-Daten löschen". Bewusster Preis: die betroffene
 // Datei fällt EINMAL auf Werkszustand zurück (sie ist ohnehin unlesbar). Gleiches Muster wie
 // CalendarSelectionRepository.
@@ -53,7 +54,7 @@ private val Context.mainDataStore: DataStore<Preferences> by preferencesDataStor
         Logger.w(
             LogTags.DATASTORE,
             "⚠️ 'settings' war beschaedigt und wurde durch einen leeren Zustand ersetzt: Alarme, " +
-                "AlarmPrefs, Skip-Zustand, Dimm-Regeln und DND-Konfiguration sind auf Werkszustand " +
+                "AlarmPrefs, Skip-Zustand, Dimm-Regeln, DND-Konfiguration und eigene Wecker sind auf Werkszustand " +
                 "zurueck - eine AKTIVE Master-Pause ist damit ebenfalls beendet"
         )
         emptyPreferences()

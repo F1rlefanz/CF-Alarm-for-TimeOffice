@@ -14,10 +14,10 @@ import com.github.f1rlefanz.cf_alarmfortimeoffice.freietage.TagFreigabeUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.masterpause.MasterPausePrefs
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.AlarmInfo
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.MANUELLER_ALARM_SUFFIX
+import com.github.f1rlefanz.cf_alarmfortimeoffice.model.OhneEintragWahl
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.istWaehlbareSchicht
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.state.AppErrorState
-import com.github.f1rlefanz.cf_alarmfortimeoffice.model.waehlbareSchichttypen
 import com.github.f1rlefanz.cf_alarmfortimeoffice.repository.interfaces.IAlarmRepository
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.AlarmSkipUseCase
 import com.github.f1rlefanz.cf_alarmfortimeoffice.usecase.SkipRolledBackException
@@ -102,7 +102,13 @@ data class AlarmSkipUiState(
      * Oberflaeche zeigt danach keinen Skip mehr - und keinen Wecker. Wird beim naechsten
      * „Nicht wecken“ bzw. „Doch wecken“ wieder geleert.
      */
-    val restoreNotice: String? = null
+    val restoreNotice: String? = null,
+    /**
+     * Der uebersprungene Wecker hatte keinen Termin (`AlarmSkipState.uebersprungenerOhneTermin`,
+     * #309), `false` ohne aktiven Skip. Die Tagesliste markiert dann keinen Kalender-Wecker
+     * derselben Minute als „weckt diesmal nicht“ - Gate und Backstop stellen ihn ja.
+     */
+    val skippedAlarmOhneTermin: Boolean = false
 )
 
 /**
@@ -149,6 +155,25 @@ data class ManualAlarmUiState(
     val isDeleting: Boolean = false,
     val error: AppErrorState? = null
 )
+
+/**
+ * Die Typen, die das Blatt „Manueller Alarm“ im Aufklappmenü anbietet (Umbau Etappe 6, #287,
+ * SPEC E12): jeder, dessen Wecker an ist - gleich welcher Kategorie (E2: sie sortiert nur) -,
+ * sortiert wie die Typ-Liste (Kategorie in der Reihenfolge der SPEC, dann Name).
+ *
+ * Das Pruefwort ist [OhneEintragWahl.weckt] (`weckerAn && istWaehlbareSchicht`), dieselbe Frage wie
+ * bei den Tagen ohne Kalendereintrag: ein Typ, der dort keinen Wecker stellt, steht auch hier nicht
+ * zur Wahl. Damit fallen aus, ohne dass es hier steht: ausgeschaltete Typen, Krank (keine
+ * Weckzeit, #142) und Ignorieren (uebergangen, #167). Die gespeicherte Reihenfolge der Typen bleibt
+ * unberuehrt - sortiert wird nur diese Liste (die Erkennung nimmt den ersten Treffer).
+ */
+internal fun manuellAngebotene(definitions: List<ShiftDefinition>): List<ShiftDefinition> =
+    definitions
+        .filter { OhneEintragWahl.weckt(it) }
+        .sortedWith(
+            compareBy<ShiftDefinition> { it.kategorie.ordinal }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        )
 
 /**
  * AlarmViewModel - Anzeige und Verwaltung der Alarme, inklusive manueller Wecker.
@@ -366,12 +391,20 @@ class AlarmViewModel @Inject constructor(
      * und `skipStatusFlow` endet nach fuenf vergeblichen Leseversuchen bewusst endgueltig
      * (Begruendung in `AlarmSkipRepository`).
      */
-    private fun applySkipState(isNextAlarmSkipped: Boolean, skippedAlarmId: Int?, skippedAlarmTriggerTime: Long?) {
+    // `ohneTermin` bewusst OHNE Default: ein vergessenes Argument liefe still als „hatte einen
+    // Termin“ durch, und die Liste zeigte eine klingelnde Schicht als „weckt diesmal nicht“.
+    private fun applySkipState(
+        isNextAlarmSkipped: Boolean,
+        skippedAlarmId: Int?,
+        skippedAlarmTriggerTime: Long?,
+        ohneTermin: Boolean
+    ) {
         _skipState.value = _skipState.value.copy(
             isNextAlarmSkipped = isNextAlarmSkipped,
             skippedAlarmId = skippedAlarmId,
             // 0 ist im Speicher "unbekannt" - fuer die Anzeige dasselbe wie kein Wert.
             skippedAlarmTriggerTime = skippedAlarmTriggerTime?.takeIf { isNextAlarmSkipped && it > 0L },
+            skippedAlarmOhneTermin = isNextAlarmSkipped && ohneTermin,
             isLoading = false
         )
         // "Naechster Alarm" haengt auch am Skip-Zustand: bleibt der uebersprungene Eintrag
@@ -410,7 +443,9 @@ class AlarmViewModel @Inject constructor(
                             applySkipState(
                                 skipState.isNextAlarmSkipped,
                                 skipState.skippedAlarmId,
-                                skipState.skippedAlarmTriggerTime
+                                skipState.skippedAlarmTriggerTime,
+                                // Dieselbe Ableitung wie das Gate (Merkmal ODER Alt-Schnappschuss).
+                                ohneTermin = skipState.uebersprungenerOhneTermin
                             )
                         }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -821,7 +856,18 @@ class AlarmViewModel @Inject constructor(
                         applySkipState(
                             isNextAlarmSkipped = true,
                             skippedAlarmId = result.alarmId,
-                            skippedAlarmTriggerTime = ziel
+                            skippedAlarmTriggerTime = ziel,
+                            // #309: `AlarmSkipResult` traegt das Merkmal nicht. Diese Uebernahme
+                            // laeuft oft NACH der Flow-Emission, und danach emittiert nichts mehr -
+                            // ein pauschales `false` bliebe also stehen. Deshalb aus dem Wecker
+                            // abgeleitet, der vor dem Aufruf angezeigt war: dieselbe Grundmenge wie
+                            // die Auswahl im UseCase, gefunden ueber die BESTAETIGTE id statt einer
+                            // neuen Auswahl. Nicht gefunden heisst `false`: im Zweifel zeigt die
+                            // Liste einen Wecker zu viel als „weckt diesmal nicht“, nie einen stumm
+                            // bleibenden als „Weckt“.
+                            ohneTermin = angezeigt.activeAlarms
+                                .firstOrNull { it.id == result.alarmId }
+                                ?.eventId?.isEmpty() ?: false
                         )
                     }
                     .onFailure { error ->
@@ -1047,7 +1093,12 @@ class AlarmViewModel @Inject constructor(
                         // die naechste Emission zu warten. Ist der Flow geendet, zeigte die
                         // Oberflaeche sonst weiter „weckt diesmal nicht“ samt „Doch wecken“ fuer ein
                         // Ueberspringen, das es nicht mehr gibt.
-                        applySkipState(isNextAlarmSkipped = false, skippedAlarmId = null, skippedAlarmTriggerTime = null)
+                        applySkipState(
+                            isNextAlarmSkipped = false,
+                            skippedAlarmId = null,
+                            skippedAlarmTriggerTime = null,
+                            ohneTermin = false
+                        )
                         // Erst der manuelle Zweig (braucht das bereits geloeschte Flag, sonst weist
                         // der Skip-Backstop in scheduleSystemAlarm() das Re-Arming ab), dann der
                         // kalenderbasierte Wiederaufbau des Aufrufers.
@@ -1063,7 +1114,7 @@ class AlarmViewModel @Inject constructor(
                             _skipState.value = _skipState.value.copy(
                                 restoreNotice = "„Nicht wecken“ ist zurückgenommen, aber der gesicherte " +
                                     "Stand war beschädigt. Falls es ein manuell gestellter Wecker war, " +
-                                    "bitte in der Übersicht über „Manueller Alarm“ neu anlegen."
+                                    "bitte im Bereich „Wecker“ über „Manueller Wecker“ neu anlegen."
                             )
                         } else {
                             restoreSkippedManualAlarm(manualAlarm)
@@ -1238,7 +1289,7 @@ class AlarmViewModel @Inject constructor(
             )
             _skipState.value = _skipState.value.copy(
                 restoreNotice = "Der manuelle Wecker für ${alarm.formattedTime} konnte nicht " +
-                    "wiederhergestellt werden. Bitte in der Übersicht über „Manueller Alarm“ neu anlegen."
+                    "wiederhergestellt werden. Bitte im Bereich „Wecker“ über „Manueller Wecker“ neu anlegen."
             )
             return
         }
@@ -1262,8 +1313,8 @@ class AlarmViewModel @Inject constructor(
             _skipState.value = _skipState.value.copy(
                 restoreNotice = "Der manuelle Wecker für ${alarm.formattedTime} ließ sich nicht " +
                     "mehr stellen und wurde deshalb NICHT wieder in die Liste aufgenommen – so " +
-                    "kündigt keine Anzeige einen Wecker an, der stumm bliebe. Bitte in der " +
-                    "Übersicht über „Manueller Alarm“ neu anlegen."
+                    "kündigt keine Anzeige einen Wecker an, der stumm bliebe. Bitte im " +
+                    "Bereich „Wecker“ über „Manueller Wecker“ neu anlegen."
             )
             return
         }
@@ -1330,9 +1381,7 @@ class AlarmViewModel @Inject constructor(
             try {
                 shiftUseCase.shiftConfig
                     .collect { shiftConfig ->
-                        // #142/#171: ein Krankmeldungs- oder Ignorieren-Typ ist keine Schicht, fuer
-                        // die man geweckt werden kann - ohne echte Weckzeit bzw. uebergangen.
-                        uebernehmeSchichtdefinitionen(shiftConfig.definitions.waehlbareSchichttypen())
+                        uebernehmeSchichtdefinitionen(manuellAngebotene(shiftConfig.definitions))
                     }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -1356,7 +1405,9 @@ class AlarmViewModel @Inject constructor(
      * ANDEREN Schicht gestanden. Deshalb:
      *
      * - Auswahl weiterhin vorhanden -> dasselbe `id`, aber das FRISCHE Objekt (neue Weckzeit).
-     * - Noch keine Auswahl getroffen -> erste verfuegbare Schicht als Vorbelegung.
+     * - Noch keine Auswahl getroffen -> KEINE. Das Blatt (B4m) zeigt vor der Wahl "Schicht waehlen"
+     *   und sperrt "Alarm erstellen"; bis #287 stand hier die erste verfuegbare Schicht als
+     *   Vorbelegung, und die Karte nannte eine Weckzeit, die der Nutzer nie angetippt hatte.
      * - Auswahl weggefallen (geloescht oder ausgeschaltet) -> KEINE stille Ersatzwahl, sondern
      *   Auswahl leeren und es sagen. Ein lautlos ausgetauschter Schichttyp waere eine Weckzeit,
      *   die der Nutzer nie gewaehlt hat; ohne Auswahl ist der Anlegen-Knopf ohnehin gesperrt.
@@ -1369,7 +1420,7 @@ class AlarmViewModel @Inject constructor(
 
         _manualAlarmState.value = bisher.copy(
             availableShifts = verfuegbar,
-            selectedShift = nachgezogen ?: if (bisherigeAuswahl == null) verfuegbar.firstOrNull() else null,
+            selectedShift = nachgezogen,
             error = if (weggefallen != null) {
                 AppErrorState.validationError(
                     "Der gewählte Schichttyp „${weggefallen.name}“ steht nicht mehr zur " +

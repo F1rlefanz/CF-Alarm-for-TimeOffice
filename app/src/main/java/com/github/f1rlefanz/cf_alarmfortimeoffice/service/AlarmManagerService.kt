@@ -303,6 +303,22 @@ internal object SchlummerEntscheidung {
 internal data class SchlummerMeldung(val titel: String, val text: String)
 
 /**
+ * Ausgang von [AlarmManagerService.cancelSnoozesWo] (#314). Anders als die Zahl aus
+ * `cancelSnoozesFuerFreigabe` trennt er „nichts dazu“ von „Merker unlesbar“ und „Abbruch
+ * abgelehnt“ - in den beiden letzten Faellen kann ein gemeinter Schlummer noch klingeln, und der
+ * Aufrufer muss das sagen koennen.
+ */
+internal data class SchlummerAbbruch(val abgebrochen: Int, val gescheitert: Int, val merkerUnlesbar: Boolean) {
+    /** `true` = von den gemeinten Schlummern kann keiner mehr klingeln. */
+    val vollstaendig: Boolean get() = !merkerUnlesbar && gescheitert == 0
+
+    companion object {
+        /** Nichts gefunden, nichts zu tun - auch der wirkungslose Default in Tests. */
+        val NICHTS = SchlummerAbbruch(abgebrochen = 0, gescheitert = 0, merkerUnlesbar = false)
+    }
+}
+
+/**
  * Enhanced AlarmManager service with maximum reliability and doze mode compatibility.
  *
  * Key Features:
@@ -324,6 +340,10 @@ class AlarmManagerService(
     /** Instanz-Zugang fuer `TagFreigabeUseCase` - Begruendung an [Companion.cancelSnoozesFuerFreigabe]. */
     fun cancelSnoozesFuerFreigabe(datum: LocalDate, zone: ZoneId): Int =
         cancelSnoozesFuerFreigabe(application, datum, zone)
+
+    /** Instanz-Zugang fuer `EigeneWeckerUseCase` (#314) - Begruendung an [Companion.cancelSnoozesWo]. */
+    internal fun cancelSnoozesWo(anlass: String, gehoertDazu: (SnoozeEntry) -> Boolean): SchlummerAbbruch =
+        cancelSnoozesWo(application, anlass, gehoertDazu)
 
     /**
      * @param fehlgeschlagen der AlarmManager hat den Vorgang ABGELEHNT (Ausnahme beim Stellen oder
@@ -1089,6 +1109,56 @@ class AlarmManagerService(
                 cancelSnooze(context, id)
             }
             return ids.size
+        }
+
+        /**
+         * Die IDs der schwebenden Snoozes, auf die [gehoertDazu] zutrifft - reine Funktion, Muster
+         * [snoozesFuerFreigabe]. Nur Kuenftiges ([pruneSnoozeEntries]): ein verstrichener Eintrag
+         * ist gefeuert, sein Abbruch waere ein Leerlauf.
+         */
+        internal fun snoozesWo(entries: Set<String>, jetzt: Long, gehoertDazu: (SnoozeEntry) -> Boolean): List<Int> =
+            pruneSnoozeEntries(entries, jetzt)
+                .mapNotNull { parseSnoozeEntry(it) }
+                .filter(gehoertDazu)
+                .map { it.id }
+                .distinct()
+
+        /**
+         * Bricht jeden schwebenden Snooze ab, auf den [gehoertDazu] zutrifft ([snoozesWo]) - ueber
+         * [cancelSnooze], also samt Merker: ein Neustart holt ihn nicht zurueck.
+         *
+         * NUR fuer AUSDRUECKLICHEN Nutzer-Willen (Loeschen oder Ausschalten eines eigenen Weckers,
+         * #314) - wie [cancelAllSnoozes], nie in einem datengetriebenen Aufraeumzweig. Die Zuordnung
+         * entscheidet der Aufrufer; hier wird nur gelesen, ausgewaehlt und abgebrochen.
+         *
+         * Wirft nie. Das Ergebnis sagt, ob danach noch ein gemeinter Schlummer klingeln kann
+         * ([SchlummerAbbruch.vollstaendig]) - ein unlesbarer Merker ist kein „nichts gefunden“.
+         */
+        internal fun cancelSnoozesWo(
+            context: Context,
+            anlass: String,
+            gehoertDazu: (SnoozeEntry) -> Boolean
+        ): SchlummerAbbruch {
+            val ids = try {
+                snoozesWo(
+                    snoozePrefs(context).getStringSet(KEY_SNOOZE_ENTRIES, emptySet()) ?: emptySet(),
+                    System.currentTimeMillis(),
+                    gehoertDazu
+                )
+            } catch (e: Exception) {
+                Logger.e(
+                    LogTags.ALARM_MANAGER,
+                    "❌ $anlass: Snooze-Merker nicht lesbar - ein geschlummerter Wecker kann noch klingeln",
+                    e
+                )
+                return SchlummerAbbruch(abgebrochen = 0, gescheitert = 0, merkerUnlesbar = true)
+            }
+            var gescheitert = 0
+            ids.forEach { id ->
+                Logger.business(LogTags.ALARM_MANAGER, "🚫 $anlass: schwebender Snooze $id wird abgebrochen")
+                if (!cancelSnooze(context, id)) gescheitert++
+            }
+            return SchlummerAbbruch(abgebrochen = ids.size - gescheitert, gescheitert = gescheitert, merkerUnlesbar = false)
         }
 
         /**

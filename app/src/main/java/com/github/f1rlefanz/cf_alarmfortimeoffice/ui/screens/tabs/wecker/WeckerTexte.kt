@@ -35,6 +35,48 @@ private const val NBSP = ' '
 
 private val UHRZEIT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.GERMAN)
 
+// ---- Reihenfolge des Bereichs -----------------------------------------------------------
+
+/**
+ * Die fuenf Karten bzw. Abschnitte des Bereichs „Wecker“ unter den Meldungen (SPEC E10, 3.4).
+ * `WeckerTabContent` rendert SIE - [WECKER_BEREICHE] ist keine Liste, die nur ein Test liest.
+ *
+ * @param untertitel Zeile unter dem Titel; `null` = keine (der Abschnitt „Gestellte Wecker“ ist
+ *   ein Abschnitt, keine Kopfkarte).
+ */
+internal enum class WeckerBereich(val titel: String, val untertitel: String?) {
+    MANUELLER_WECKER("Manueller Wecker", "Unabhängig vom Dienstplan"),
+    DIENST_FAELLT_AUS(
+        "Dienst fällt aus",
+        "Einen oder mehrere Tage freigeben – kein Dienst-Wecker, eigene Wecker bleiben"
+    ),
+    KLANG("Wie der Wecker klingt", "Schlummern, sanftes Lauterwerden, Probehören"),
+    AUTOMATISCHE_ALARME("Automatische Alarme", "Wecker nach Dienstplan stellen"),
+    GESTELLTE_WECKER("Gestellte Wecker", null)
+}
+
+/** Von oben nach unten, wie gerendert. */
+internal val WECKER_BEREICHE: List<WeckerBereich> = listOf(
+    WeckerBereich.MANUELLER_WECKER,
+    WeckerBereich.DIENST_FAELLT_AUS,
+    WeckerBereich.KLANG,
+    WeckerBereich.AUTOMATISCHE_ALARME,
+    WeckerBereich.GESTELLTE_WECKER
+)
+
+/** Inhaltsbeschreibung des runden Knopfs der Karte „Manueller Wecker“ (ein Symbol sagt nicht, WAS es tut). */
+internal const val MANUELLER_WECKER_KNOPF: String = "Manuellen Wecker stellen"
+
+/**
+ * Inhaltsbeschreibung des runden Knopfs der Karte „Dienst fällt aus“ (#142: oeffnet den Zeitraum-
+ * Dialog `DienstFaelltAusDialog` mit Beginn = heute, deshalb „Tage“). Sie ist NUR Inhalts-
+ * beschreibung: ein sehender Nutzer liest sie nie, deshalb zitiert die Website sie nicht.
+ */
+internal const val DIENST_FAELLT_AUS_KNOPF: String = "Tage auswählen: Dienst fällt aus"
+
+/** Inhaltsbeschreibung des Lautsprecher-Knopfs: waehrend der Probe heisst er „Stopp“. */
+internal fun probeKnopfBeschreibung(laeuft: Boolean): String = if (laeuft) "Stopp" else "Probehören"
+
 // ---- Zustandshinweis oben ---------------------------------------------------------------
 
 /** Ein Zustand, der die App dauerhaft nicht wecken laesst - oben im Tab, mit Handlung. */
@@ -108,7 +150,8 @@ internal enum class EtikettTon {
 internal fun AlarmSkipUiState.alsSkipLage(): SkipLage = SkipLage(
     aktiv = isNextAlarmSkipped,
     alarmId = skippedAlarmId,
-    weckzeitpunkt = skippedAlarmTriggerTime
+    weckzeitpunkt = skippedAlarmTriggerTime,
+    ohneTermin = skippedAlarmOhneTermin
 )
 
 /**
@@ -333,12 +376,6 @@ internal const val KRANK_KALENDER_ERKLAERUNG: String =
         "nachts gilt, was unter „Ohne Kalendereintrag“ eingestellt ist. Eigene Wecker bleiben."
 
 /**
- * #142: zweiter Knopf im Bottom-Sheet eines Diensttages neben „Dienst fällt aus“ - oeffnet den
- * Zeitraum-Dialog mit diesem Tag als Beginn.
- */
-internal const val MEHRERE_TAGE_KNOPF: String = "Mehrere Tage …"
-
-/**
  * Der Satz unter der Liste (Variante A): „Nicht wecken“ steht nur am naechsten klingelnden
  * Wecker, weil es genau einen Skip-Platz gibt und `skipNextAlarm` immer den naechsten trifft.
  *
@@ -355,7 +392,7 @@ internal const val MEHRERE_TAGE_KNOPF: String = "Mehrere Tage …"
 internal const val NICHT_WECKEN_NUR_NAECHSTER: String =
     "„Nicht wecken“ gibt es für den nächsten Wecker: er klingelt nicht, und sein Weck-Licht bleibt " +
         "aus. Der Dienst bleibt – „Nicht stören“ und Dimmen richten sich weiter nach ihm. Krank " +
-        "oder frei? Tippe auf den Tag und wähle „Dienst fällt aus“."
+        "oder frei? Dafür gibt es die Karte „Dienst fällt aus“."
 
 /**
  * Statt [NICHT_WECKEN_NUR_NAECHSTER], solange ein Wecker ausgelassen ist: dann traegt der folgende
@@ -364,7 +401,7 @@ internal const val NICHT_WECKEN_NUR_NAECHSTER: String =
  */
 internal const val NUR_EIN_WECKER_AUSLASSEN: String =
     "Es lässt sich immer nur ein Wecker auslassen – „Doch wecken“ nimmt das zurück. Krank oder " +
-        "frei? Tippe auf den Tag und wähle „Dienst fällt aus“."
+        "frei? Dafür gibt es die Karte „Dienst fällt aus“."
 
 /**
  * PURE, TESTBAR: der Satz unter der Liste - nur in dem Zustand, den er beschreibt.
@@ -383,17 +420,6 @@ internal fun nichtWeckenHinweis(tage: List<WeckerTag>): String? {
     }
 }
 
-/**
- * Der Textknopf unter der Liste: dieselbe Geste wie „Dienst fällt aus“ am Tag, fuer Tage, die
- * NICHT in der Liste stehen (noch kein Wecker, nach der Vorausschau). Bewusst ohne „anderen“
- * Dienst/„spaeteren“ Tag - auch heute ist ein moeglicher Tag.
- *
- * #142: oeffnet den Zeitraum-Dialog (`DienstFaelltAusDialog`) mit Beginn = heute - deshalb
- * „Tage“. Der Wortlaut steht auch auf der Website (`docs/advanced-setup.html`, geprueft von
- * `tools/doku/pruefe_hilfe.py`).
- */
-internal const val ANDERER_TAG_KNOPF: String = "Tage auswählen: Dienst fällt aus …"
-
 // ---- Klang ------------------------------------------------------------------------------
 
 /** "1 bis 30 Minuten" - aus den Grenzen in [AlarmPrefs], nie als eigene Zahl. */
@@ -407,11 +433,6 @@ internal fun schlummerHinweisText(hinweis: SchlummerEingabe.Hinweis, wert: Int):
     SchlummerEingabe.Hinweis.ZU_KLEIN -> "Mindestens ${AlarmPrefs.MIN_SNOOZE_MINUTES} Minute – jetzt $wert${NBSP}Min."
     SchlummerEingabe.Hinweis.ZU_GROSS -> "Höchstens ${AlarmPrefs.MAX_SNOOZE_MINUTES} Minuten – jetzt $wert${NBSP}Min."
 }
-
-/** Was „Probehören“ tut - verspricht nur, was die Probe wirklich hält (Stopp bei ON_STOP). */
-internal const val PROBE_BESCHREIBUNG: String =
-    "Spielt deinen Weckton so, wie er morgens anläuft, mit deiner Alarm-Lautstärke. Endet von " +
-        "selbst und sobald du die App verlässt."
 
 /** "Läuft · 0:12 von 0:30 · 58 %" - der Pegel relativ zur Alarm-Lautstaerke des Geraets. */
 internal fun probeLaeuftText(zustand: ProbeZustand.Laeuft): String {

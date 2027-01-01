@@ -19,6 +19,7 @@ das baut man dieselbe Falle in neuer Form nach.
 - `reference/master-pause.md` — die Master-Pause und ihre Backstops
 - `reference/vorwecken.md` — warum der Wecker den Bildschirm selbst weckt (FP6-Verdraengung)
 - `reference/rufdienst-vorabend.md` — Ruf-Abfrage ab 18 Uhr am Vortag und die Erinnerung „Morgen Rufdienst"
+- `reference/eigene-wecker.md` — eigene Wecker ohne Schicht: Abgleich, Anlegen/Löschen, Skip, Schlummer, Vorkommen
 - `reference/pflichtregeln-aus-claude-md.md` — die Pflichtregeln aus der CLAUDE.md im vollen Wortlaut, mit Begründung
 
 ---
@@ -80,7 +81,13 @@ das baut man dieselbe Falle in neuer Form nach.
   dort `clearInternalAlarms()`, und `ShiftViewModel` zusätzlich `deleteAllAlarms()`.
 - **Das Skip-Flag läuft zeitbasiert ab, nicht per ID-Match** (`skippedAlarmTriggerTime` +
   `clearExpiredSkip()`, aufgehängt an `syncAlarms()`). Dazu ein Gate in `syncAlarms()` UND ein
-  Backstop in `scheduleSystemAlarm()`.
+  Backstop in `scheduleSystemAlarm()`. EINE Regel für beide und die Tagesliste:
+  `trifftUebersprungenenWecker`; der Weckzeit-Anker greift nur, wenn BEIDE Wecker einen Termin haben (#309).
+- **Eigene Wecker (`eigen_…`, ohne Termin) stellt und räumt NUR `EigeneWeckerAbgleich.abgleichen()`** —
+  keine eigene Kette, darin nie `alarmSyncMutex` (Deadlock), und „ausgesetzt" heißt weder stellen noch
+  räumen. Gelöscht wird über `aktiv = false` speichern → Abgleich → Eintrag entfernen; Löschen und
+  `aktivSetzen(id, false)` brechen auch den schwebenden Schlummer ab. Vor Änderungen:
+  `reference/eigene-wecker.md`.
 - **„Tag freigeben" braucht Gate UND Backstop, und beide nehmen MANUELLE Wecker aus**
   (`eventId.isEmpty()`). Tagesanker ist überall die WECKZEIT — in `FreieTageStore.tagVon`,
   `TagFreigabeUseCase.gehoertZuTag`, `AlarmUseCase.istTagFreigegeben` und
@@ -307,6 +314,8 @@ Optional, ab Werk AUS. Schalter, Anlaufzeit und Startpegel im Wecker-Tab; Rechen
 - **`AlarmSoundService` weiss nichts von der Probe.** Laufen beide kurz parallel (echter Wecker
   waehrend der hoechstens 125 s Probe), klingelt der Wecker trotzdem — das ist die einzige
   Invariante, die zaehlt. Die Probe nimmt `AUDIOFOCUS_GAIN_TRANSIENT` und stoppt bei Fokusverlust.
+- **Der `DisposableEffect` der Probe (`ProbeEndetMitDerAnzeige`) ist auf Kartenebene IMMER komponiert**,
+  nie in einem Zweig, der von „laeuft" abhaengt (#284).
 - **Der Stopp haengt nicht am `viewModelScope`** (Lehre der Dimm-Vorschau): Besitzer ist der
   Singleton; die Oberflaeche stoppt bei Lifecycle ON_STOP, und ein noch ausstehender Start wird von
   `probehoerenStoppen()` mit abgebrochen (Review 14.10.2026: Stopp vor Start liess die Probe sonst

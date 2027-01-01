@@ -6,8 +6,8 @@ betreffen beide Stellen.
 
 ## Dimmer, DND, Hue
 
-- **Es gibt GENAU EINE Dimm-Fenster-Quelle: die Fenster am Schichttyp** (`TypDimmQuelle`, seit
-  1.59.0; davor seit v1.34.0 die Regeln mit dem Schalter `dim_enabled`). Einen Hauptschalter gibt es
+- **Es gibt GENAU EINE Dimm-Fenster-Quelle: die Fenster am Schichttyp und am eigenen Wecker** (beide nur über
+  `TypDimmQuelle`, seit 1.59.0 bzw. 1.62.0; davor seit v1.34.0 die Regeln mit dem Schalter `dim_enabled`). Einen Hauptschalter gibt es
   nicht mehr. Wer eine zweite, „eingebaute" Quelle daneben stellt, koppelt Schalter aneinander
   (Hergang im Dimmer-Skill, `reference/dimmer.md` und `reference/typ-fenster.md`).
 - **Leere Fensterliste = Unterdrückung dieser Nacht**, NICHT „keine Regel". Nicht wegoptimieren.

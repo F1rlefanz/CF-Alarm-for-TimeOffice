@@ -362,3 +362,11 @@ muss rot werden). Was dabei gelernt wurde:
   `internal`-Funktion und der Intent wird OHNE Verkettung gebaut (`val i = Intent(…); i.addFlags(…)`),
   sonst liefert der Stub `null`. Ein Quelltext-Test mit `\n` im Suchtext muss `\r\n` vorher
   normalisieren (Windows-Arbeitskopie, siehe Kurzregel zu Zeilenenden). Hergang: #275. (#275)
+
+## Umbau Etappe 6 (1.62.0)
+
+- (#287) **Ein `testDebugUnitTest` mit `FROM-CACHE` im Log ist kein frischer Lauf (gleiche Eingaben, Ergebnis aus dem Build-Cache): als Beleg `./gradlew :app:testDebugUnitTest --rerun`.** Hergang: Nach dem Zurücksetzen einer Rot-Probe kam die Task aus dem Cache und hätte als „grün gesehen“ gezählt.
+- (#291) **Eine neue Abhängigkeit eines Dienstes oder Receivers, den Tests per `X().apply { … }` bauen, kommt als `@set:Inject var … = <No-op>`, nicht als `lateinit`.** So bleiben diese Tests unverändert. Konstruktor-Parameter kommen mit Default ans Ende. Hilt kennt keine Kotlin-Defaults, injiziert aber trotzdem alles.
+- (#295) **`connectedDebugAndroidTest` und eine frische Installation lassen den Emulator ohne Anmeldung zurück** – die UI-Abnahme beginnt dann mit der Anmeldung (siehe cfalarm-ui-pruefen); der Emulator bleibt danach mit dem Kalender „Timeoffice Dienstplanfeed“ eingerichtet.
+- (#295) **Ein Hintergrund-Gradle neben einem `git push` kollidiert mit dem Testlauf der Schleuse (`NoSuchFileException … in-progress-results-generic.bin`): Gradle-Läufe und Git-Befehle nacheinander, nie nebeneinander.** Hergang: Mein Volltest im Hintergrund und der Schleusenlauf zum Push schrieben denselben Build-Ordner.
+- (#160) **Ein Test, der `Dispatchers.setMain` mit einem ECHTEN ViewModel benutzt, beendet das ViewModel und wartet es ab, bevor er `resetMain()` ruft** (`EchteSchichtKonfiguration.merke(viewModel)`, `schliessen()` erledigt beides). Hergang: Nach einem Speichern liest `HueViewModel` die Regeln im Hintergrund nach. Lief das beim `resetMain()` noch, scheiterte ein FREMDER Test danach mit `UncaughtExceptionsBeforeTest`; am 01.01.2027 waren CI und Auslieferung von 1.62.0 deshalb rot, lokal war alles grün. Das Opfer ist nie der Verursacher: im CI-Bericht den Test suchen, der im selben Worker davor lief, und ihn in einer Schleife nachstellen.

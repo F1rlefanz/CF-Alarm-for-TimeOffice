@@ -237,7 +237,7 @@ falschen Zustand, am falschen Ort, in der falschen Richtung oder gar nicht geren
   `StatusTabContent.kt`), `ShiftDefinitionTexte.RUFBEREITSCHAFT_HINWEIS` und `SONDERFALL_RUF_PRUEFUNG`
   (`TypTexte.kt`), `RUFBEREITSCHAFT_BESCHREIBUNG` und `DIENST_FAELLT_AUS_ERKLAERUNG` (`WeckerTexte.kt`),
   `ShiftConfigTexte.RUF_SYMBOL` (die contentDescription am Symbol der Typ-Liste, vorher fest im
-  Composable). Das Kärtchen „stündliche Kalender-Abfrage“ bleibt (kurz und weiter wahr). **Der Kasten
+  Composable). (Seit #289/#290 zeigt die App weder das Kärtchen „stündliche Kalender-Abfrage“ noch `RUFBEREITSCHAFT_BESCHREIBUNG`, #304/#306.) **Der Kasten
   „Sonderfall Rufbereitschaft“ darf weder „Einstellungen“ noch „spätestens“ enthalten und muss „nicht
   von selbst melden“ und „Die stündliche Prüfung und das Ende von „Nicht stören“ bleiben“ behalten**
   (`ShiftDefinitionTexteTest`): wer ihn umformuliert, trifft sonst einen Test außerhalb seiner

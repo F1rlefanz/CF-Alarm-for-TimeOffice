@@ -671,3 +671,7 @@ Skills `cfalarm-dimmer-und-dnd`, `cfalarm-hue`, `cfalarm-persistenz-und-auth`, d
   Spanne, nicht erst ab Spannenbeginn.** Hergang: Wecker-Skill, `reference/rufdienst-vorabend.md`.
   Verschränkte Raster bei Spannen außerhalb voller Stunden (zwei Ruftage ab 21:30 → halbstündlich in der
   Überlappung) folgen wörtlich aus „der früheste Kandidat gewinnt“ und sind hingenommen. (#272)
+
+## Umbau Etappe 6 (1.62.0)
+
+- (#288) **Der Kalender-Code je Tag ist die reine Funktion `tagesCodes(events, definitions)` (`ui/screens/tabs/wecker/TagesCodes.kt`); die Tagesbänder (#289) rechnen über dieselbe. Ein Termin zählt, wenn ihn ein AKTIVER Typ außer Ignorieren erkennt (Krank eingeschlossen) – als Einschluss, nie als Ausschluss über `istIgnorierterTermin`: „F TB“ ist mit Dienst F und Ignorieren TB eine Schicht F (#167). Der Tag ist der Kalendertag des BEGINNS (ein Nachtdienst steht nur an seinem Beginntag), mehrere Termine eines Tages stehen mit „/“ in Reihenfolge des Beginns, gleiche Titel werden nicht zusammengelegt. Es gibt kein gespeichertes Code-Feld.** Ein Tag ohne Code heißt „nichts geladen“, NICHT „frei“: `CalendarUiState.events` ist standardmäßig ein Präfix (10 Termine je Kalender, `loadAll = false`), die Codes reichen also nur so weit, wie die App geladen hat (am Emulator belegt: Codes bis zum 12.01., danach leer, Übersicht: „Es gibt weitere Termine“). Hergang: Festlegung des Betreuers zu #288 („Tage ohne geladene Einträge bleiben leer“).

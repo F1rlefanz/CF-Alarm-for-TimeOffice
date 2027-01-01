@@ -15,6 +15,8 @@ Versionsbump und `versionCode` gegen `origin/main`.
 **Sie kann nichts davon beurteilen, was diese App tatsaechlich zu einer Wecker-App macht.** Ein
 gruener Lauf heisst: nichts Offensichtliches ist kaputt. Er heisst nicht: die Aufgabe ist erledigt.
 
+- (#287) **Die Schleuse lässt sich von Hand prüfen: dem Skript das Hook-JSON eines Pushs auf stdin geben (`{"cwd":"<Worktree>","tool_input":{"command":"git push origin <Branch>"}}`). Bei Erfolg schreibt sie nichts - Exit 0 allein beweist nichts; Beleg sind frische Test- und Lint-Berichte (`app/build/test-results`, `app/build/reports/lint-results-debug.xml`) und die Laufzeit.** Hergang: Ein Merge, dessen Schleusenlauf ein früherer Lauf nicht mehr sah, ließ sich so nachprüfen.
+
 ## Was die Schleuse NICHT prueft — und was hier deshalb von Hand faellig ist
 
 **1. Ob es am Geraet wirkt.** 1121 gruene Unit-Tests sind kein Startbeweis; die Hilt-Graph-,

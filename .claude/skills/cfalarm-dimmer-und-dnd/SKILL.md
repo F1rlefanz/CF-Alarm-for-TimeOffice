@@ -19,14 +19,17 @@ das baut man dieselbe Falle in neuer Form nach.
 - `reference/dnd.md` — AutomaticZenRule, Policy, Dienstzeit-Fenster, Rufbereitschaft-Cutoff
 - `reference/typ-fenster.md` — Umbau Etappe 3: Dimm-Fenster und DND-Schalter am Typ, Typ-Migration,
   „Nacht davor", feste Zeile, Geräte-Einstellungen, was entfallen ist
+- `reference/eigene-wecker.md` — eigene Wecker als Dimm- und DND-Quelle, Tagesbänder (Etappe 6)
 - `reference/pflichtregeln-aus-claude-md.md` — die Pflichtregeln aus der CLAUDE.md im vollen Wortlaut, mit Begründung
 
 ---
 
 ## Kurzregeln
 
-- **Es gibt GENAU EINE Fenster-Quelle: die Fenster am Schichttyp und an der festen Zeile „Ohne
-  Kalendereintrag"** (`TypDimmQuelle`, seit #217 / 1.59.0). Einen Hauptschalter gibt es nicht mehr:
+- **Es gibt GENAU EINE Fenster-Quelle: die Fenster am Schichttyp, an der festen Zeile „Ohne
+  Kalendereintrag" und am eigenen Wecker (#293), alle nur über `TypDimmQuelle`** (seit #217 / 1.59.0).
+  Ein eigener Wecker ohne wirksames Fenster nimmt an der Tagesauswahl NICHT teil (anders als ein Typ);
+  ein Lesefehler von `eigene_wecker` heißt 15-min-Retry, nie „keine eigenen Wecker". Einen Hauptschalter gibt es nicht mehr:
   `DimScheduleUseCase` liest weder `dim_enabled` noch die Dimm-Regeln. Der Adapter baut je Typ eine
   gewöhnliche `DimRule` für `buildRuleSpans`/`regelFuerTag` — kein zweiter Resolver. Typ ohne
   wirksames Fenster (`an = false` oder leer) = leere Regel = Unterdrückung des Tages, auch neben
@@ -86,7 +89,7 @@ das baut man dieselbe Falle in neuer Form nach.
   im Release-Log. Den Tag stattdessen auszulassen ist verboten (schaltet das Dimmen dort komplett
   ab — es gibt keine zweite Quelle, die einspränge), die Fenster zu vereinigen ebenfalls (additiv).
   Der Hinweis an der verdrängten Regel ist mit der Regelliste entfallen (#226); `findRuleConflicts`
-  hat seither nur noch Testaufrufer.
+  speist seit #285 den Konfliktsatz der Tagesbänder (`tagesleiste/Tagesbaender.kt`).
 - **Wirkung und Anzeige des Konflikts teilen EINE Funktion** (`regelFuerTag`, benutzt von
   `buildRuleSpans` und `findRuleConflicts`) — zwei Implementierungen würden auseinanderdriften.
 - **Einen Typ aus der Nachtruhe zu nehmen heißt: Dimmen am Typ aus oder ohne Fenster** (leere Regel,

@@ -210,9 +210,9 @@ verschlafener erster Arbeitstag) und den Knopf im bestehenden Ablauf, keine zwei
   ab** - dann darf der Text nicht „diese Wecker klingeln“ sagen (Review S6, eigener Text).
 - **Die Neben-Ketten laufen EINMAL am Ende**, auch im Fehlerfall, in `NonCancellable` - wie beim
   Einzeltag, damit „Nicht stören“ nicht weiterläuft, wenn der Nutzer die App sofort schließt.
-- **Der Picker liefert UTC-Mitternacht.** Umgerechnet wird über `ZoneOffset.UTC`, nie über
-  `ZoneId.systemDefault()` - sonst wählt man in Berlin den Vortag. Dieselbe Falle saß im alten
-  `DatePickerDialog` und ist mit behoben.
+- **Seit #288 gibt es keinen Material-Picker mehr**: ein eigenes Monatsraster rechnet nur in `LocalDate`.
+  (Der Picker davor lieferte UTC-Mitternacht und brauchte `ZoneOffset.UTC`, sonst wählte man in Berlin
+  den Vortag - das gilt wieder für jeden, der einen Material-Picker einbaut.)
 - **Der Dialog ist ein eigener Vollbild-Dialog**, nicht der M3-`DatePickerDialog`: der erzwingt
   360 dp Breite und schnitt bei 320 dp ab (Review). Zurück schließt ihn (`onDismissRequest`).
 - **Die Übersicht zeigt einen laufenden Ausfall** (Block freier Tage, der heute oder morgen

@@ -17,6 +17,7 @@ das baut man dieselbe Falle in neuer Form nach.
 - `reference/navigation.md` — BackHandler, Onboarding-Gates, Rueckweg aus Unterscreens
 - `reference/ui-texte-und-layout.md` — Textregeln und die Compose-Layout-Fallen
 - `reference/typ-seite.md` — Umbau Schichttyp: Typ-Liste, Typ-Seite, Einordnen, „Ohne Kalendereintrag", Tagesleisten-Karte
+- `reference/bereich-wecker.md` — Etappe 6: Bereich „Wecker", Tagesbänder, Monatskalender, Blatt „Manueller Alarm", Seite „Eigener Wecker"
 - `reference/pflichtregeln-aus-claude-md.md` — die Pflichtregeln aus der CLAUDE.md im vollen Wortlaut, mit Begründung
 
 ---
@@ -143,8 +144,8 @@ das baut man dieselbe Falle in neuer Form nach.
 - **Etiketten (klein, AUF einer Karte) sind gefuellt** — Status als Pille aus `tonPaar()`
   (`ui/theme/Theme.kt`: Erfolg/Warnung/Info, Flaeche + eigene Textfarbe), neutral auf
   `surfaceContainer` + Rand. **Farbe heisst ZUSTAND, nie Funktion:** die Wirkungs-Kaertchen
-  (Nicht stören/Dimmen/Licht/Kalender-Abfrage) unterscheidet ein Symbol (dasselbe wie am Tab bzw.
-  in den Einstellungen), keine eigene Farbe. Der Eigentuemer vermisste am Fairphone Farbe; eine
+  (Nicht stören/Dimmen/Licht/Kalender-Abfrage) unterschied bis 1.61 ein Symbol, keine eigene Farbe;
+  seit #289 zeigt die Tageskarte sie als Spuren des Tagesbands (`LeistenFarben`). Der Eigentuemer vermisste am Fairphone Farbe; eine
   Farbe je Funktion haette Gruen/Blau/Orange zweideutig gemacht, er waehlte das Symbol
   (14.10.2026). Die Ampelfarben selbst erreichen auf ihrer weichen Flaeche KEINE 4,5:1
   (`ThemeKontrastTest` prueft jedes Paar). Knoepfe an Listenzeilen: umrandeter Kompaktknopf
@@ -157,7 +158,7 @@ das baut man dieselbe Falle in neuer Form nach.
   der Weckzeit, wie bei Skip und Freigabe. Ein abgelaufener, noch nicht geraeumter Skip
   (`SkipLage.wirktNoch`) darf die Liste nicht sperren. Die Liste rechnet beim Zurueckkehren in die
   App und bei jedem neuen Ziel nach — sonst haengt der Knopf an einem verstrichenen Wecker
-  (Review 14.10.2026). Kaertchen kommen aus `SchichtFolgen`, keine Nachbildung. Ein Wecker „wie
+  (Review 14.10.2026). `WeckerTag.kaertchen` hat seit #289 keinen Leser mehr (#304); die Wirkungen zeigt das Band. Ein Wecker „wie
   <Typ>“ an einem Tag ohne Kalendereintrag ist dort KEIN Dienst (`baueWeckerTage` nimmt
   `AlarmUseCase.istOhneEintragWecker` aus `schichtenDesTages`; nur das Licht-Kaertchen bleibt).
   **Ein schwebender Snooze steht als Zeile „Weckt wieder · schlummert“** (Tagesliste) bzw. als
@@ -174,6 +175,10 @@ das baut man dieselbe Falle in neuer Form nach.
   ist „Dienst fällt aus“ nicht mehr erreichbar. Heute bleibt, solange der Dienst laeuft; ein
   kuenftiger Tag entsteht nie aus einer Spanne allein. Dienstzeiten nur ueber
   `ui/components/Dienstzeit.kt` („ganztägig“ ueber Kalendertage, nicht ueber 24 h — Zeitumstellung).
+- **Bereich „Wecker" seit 1.62.0**: Reihenfolge = `WECKER_BEREICHE`, ein Tag klappt INLINE auf
+  (`tagAufgeklappt`, kein Blatt mehr), „Dienst fällt aus" geht nur ueber den runden Knopf und den
+  Monatskalender, `band == null` heisst „nicht gerechnet", nie leer. Seite „Eigener Wecker": eigener
+  Entwurfsschluessel, `aktiv` nur ueber `aktivSetzen`. Alles in `reference/bereich-wecker.md`.
 - **Die Uebersicht ordnet „Nächster Wecker“ und „Nächste Schicht“ nach Zeit** (#141,
   `uebersichtReihenfolge` in `HomeTabContent.kt`): frueher oben, Gleichstand Wecker. Verglichen
   wird der Zeitpunkt, den die Wecker-Karte NENNT (`NaechsterWeckerStand.zeitpunkt`, eine Rechnung

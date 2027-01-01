@@ -38,6 +38,10 @@ betreffen beide Stellen.
   (`setExactOrInexact`: try/catch + inexakter Fallback). Ein verzögerter Wecker schlägt keinen Wecker.
 - **Das Skip-Flag läuft zeitbasiert ab, nicht per ID-Match** — plus Gate in `syncAlarms()` UND
   Backstop in `scheduleSystemAlarm()`.
+- **Eigene Wecker stellt und räumt NUR `EigeneWeckerAbgleich.abgleichen()`** (#291, #292): gelöscht wird
+  über `aktiv = false` speichern → Abgleich → Eintrag entfernen. Ein eigener Abbruch daneben lässt der
+  Wartung ein Fenster, in dem sie neu stellt: zurück bleibt ein scharfer Wecker, den kein Abgleich mehr
+  findet. Im Abgleich nie `alarmSyncMutex` nehmen (`syncAlarms()` hält ihn schon). Hergang: `eigene-wecker.md`.
 - **`ShiftConfig.autoAlarmEnabled = false` ist eine ECHTE, sofortige Pause**, kein stilles `return`.
 - **Ein freigegebener Tag („Tag freigeben") braucht Gate UND Backstop — und nimmt MANUELLE Wecker
   aus.** Der Anker ist überall die Weckzeit (vier Stellen). Ohne den Backstop holt der

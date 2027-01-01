@@ -206,6 +206,8 @@ Wortlaut: Skill `cfalarm-wecker-und-boot`.
 - **Alle `setAlarmClock()`-Aufrufstellen fangen die entzogene Exact-Alarm-Berechtigung**
   (`setExactOrInexact`: try/catch + inexakter Fallback).
 - **Das Skip-Flag läuft zeitbasiert ab, nicht per ID-Match**
+- **Eigene Wecker stellt und räumt NUR `EigeneWeckerAbgleich.abgleichen()`**, darin nie
+  `alarmSyncMutex`; gelöscht wird über `aktiv = false` → Abgleich → Eintrag entfernen.
 - **`ShiftConfig.autoAlarmEnabled = false` ist eine ECHTE, sofortige Pause**, kein stilles `return`.
 - **Ein freigegebener Tag („Tag freigeben") braucht Gate UND Backstop — und nimmt MANUELLE Wecker
   aus.** Der Anker ist überall die Weckzeit (vier Stellen).
@@ -315,8 +317,8 @@ Wortlaut: Skill `cfalarm-persistenz-und-auth`.
 
 Wortlaut: Skill `cfalarm-dimmer-und-dnd` / `cfalarm-hue`.
 
-- **Es gibt GENAU EINE Dimm-Fenster-Quelle: die Fenster am Schichttyp** (`TypDimmQuelle`, seit
-  1.59.0; kein Hauptschalter, `dim_enabled` wird nicht gelesen).
+- **Es gibt GENAU EINE Dimm-Fenster-Quelle: die Fenster am Schichttyp und am eigenen Wecker**
+  (beide nur über `TypDimmQuelle`; kein Hauptschalter, `dim_enabled` wird nicht gelesen).
 - **Leere Fensterliste = Unterdrückung dieser Nacht**, NICHT „keine Regel".
 - **Die Tick-Kette darf nicht abreißen**
 - **Das Aufräumen der Dimm-VORSCHAU darf nicht am `viewModelScope` hängen**

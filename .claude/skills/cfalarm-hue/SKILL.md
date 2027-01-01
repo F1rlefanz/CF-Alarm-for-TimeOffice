@@ -17,6 +17,7 @@ das baut man dieselbe Falle in neuer Form nach.
 - `reference/hue-api-und-regeln.md` — API-Semantik, Verbindung, Regelabgleich, Auto-Aus, Scopes
 - `reference/licht-am-typ.md` — Lichtregeln am Schichttyp (seit 1.60.0): Übernahme, Lesen, Schreiben, Lichtwecker, Anzeigen
 - `reference/vorschau-und-lampentest.md` — Regel-Vorschau und das Blitzen einzelner Lampen
+- `reference/eigene-wecker.md` — Licht am eigenen Wecker (Etappe 6)
 - `reference/pflichtregeln-aus-claude-md.md` — die Pflichtregeln aus der CLAUDE.md im vollen Wortlaut, mit Begründung
 
 ---
@@ -31,6 +32,9 @@ das baut man dieselbe Falle in neuer Form nach.
 - **`shiftPattern` einer Regel am Typ bedeutet nichts** — der Ort sagt den Typ, der Leser überschreibt
   das Feld mit dem Typnamen. Migrierte Kopien tragen weiter `"ALL"`: wer eine gespeicherte Regel ändert,
   setzt vorher den Typnamen ein. Gleichnamige Typen: der erste gewinnt.
+- **Ein eigener Wecker schaltet SEINE Lichtregeln, gefunden über die Kennung, nie über den Namen**
+  (#294); sie kommen nie in `getAllRules()`. Geschrieben wird nur über `EigeneWeckerVerwaltung`. Eine
+  Vorab-Rampe „vor dem Wecker" gibt es dort nicht (#313): `reference/eigene-wecker.md`.
 - **Jeder neue Leser des Hue-Stores im Prozessstart fragt vorher `NutzerEntsperrung.istEntsperrt()`** —
   sonst liest die Licht-Migration im selben Prozess still `[]` und setzt `lichtStufe` endgültig.
 - **Ein Bridge-Aufruf ohne Tipp** (Neulesen beim Betreten des Hue-Tabs) läuft nur bei erteiltem lokalem

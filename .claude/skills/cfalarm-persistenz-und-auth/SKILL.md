@@ -33,6 +33,9 @@ das baut man dieselbe Falle in neuer Form nach.
     unter `active_alarms_broken` sichern. Bereit-Signal (`CompletableDeferred`) + gemeinsamer Mutex
     für alle Ganzlisten-Schreibpfade. `clearInternalAlarms` liest über `getAllAlarms()`.
     `deleteAllAlarms()` räumt bewusst trotzdem (force).
+- **`eigene_wecker` (`EigeneWeckerStore`) liest STRIKT** (#286): fehlender Schlüssel = leer, jeder andere
+  Zweifel = `EigeneWeckerUnlesbar`, nie eine kürzere Liste; vor der Entsperrung wird der Store nicht
+  angefasst. Der Abgleich räumt nach dieser Liste. Hergang: `reference/persistenz.md`, Etappe 6.
 - **`isPersistenceBlocked()` bedeutet NUR „der Alarm-Bestand ist in diesem Prozess nicht lesbar“.**
   Ein gescheiterter SCHREIBvorgang hat sein eigenes Signal (`istLetzterSchreibvorgangGescheitert()`),
   und die beiden dürfen nie verodert werden: `clearInternalAlarms()` liest das erste als „unlesbar“

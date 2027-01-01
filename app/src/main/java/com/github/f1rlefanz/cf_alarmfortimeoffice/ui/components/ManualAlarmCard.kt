@@ -3,6 +3,7 @@ package com.github.f1rlefanz.cf_alarmfortimeoffice.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +30,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -44,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.EigenerWecker
 import com.github.f1rlefanz.cf_alarmfortimeoffice.model.ShiftDefinition
@@ -329,6 +332,12 @@ fun ManualAlarmCard(
     }
 }
 
+/** Waagrechtes Innenpolster des Menueknopfs ueber die volle Breite, siehe [SchichtMenue]. */
+private val BREIT_POLSTER = PaddingValues(
+    horizontal = 12.dp,
+    vertical = ButtonDefaults.ContentPadding.calculateTopPadding()
+)
+
 /**
  * Die Zeile „Schicht:“ mit dem EINEN Aufklappmenü (Prototyp `manuell.menue`): vor der Wahl
  * „Schicht wählen ▾“, danach „<Name> ▾“. Der Text steht links und der Knopf rechts, unter 270 dp
@@ -355,15 +364,32 @@ private fun SchichtMenue(
     }
     // [breit]: der Knopf fuellt die Zeile - bei „Ohne Schicht“ (langer Name), sonst quetschte `weight(1f)` die
     // Beschriftung auf Buchstabenbreite („S-c-h-i-c-h-t:“ bei 320 dp, Emulator 31.12.2026).
+    // Breit auch mit kleinerem Polster: mit 24 dp je Seite stand bei 320 dp das „▾“ allein in Zeile zwei (Textknoten
+    // 136 statt 68 px, Emulator 01.01.2027, UI-Bewertung B4e). Bei Schrift 1,3 reicht auch das nicht - dort haelt
+    // der ausgeglichene Umbruch das „▾“ bei seinem Wort.
     val knopfUndMenue: @Composable (Boolean) -> Unit = { breit ->
         val breite = if (breit) Modifier.fillMaxWidth() else Modifier
         Box(modifier = breite) {
             // Immer bedienbar: „Ohne Schicht“ gibt es auch dann, wenn kein Typ einen Wecker hat.
             OutlinedButton(
                 onClick = { offen = true },
-                modifier = breite.semantics { role = Role.DropdownList }
+                modifier = breite.semantics { role = Role.DropdownList },
+                contentPadding = if (breit) BREIT_POLSTER else ButtonDefaults.ContentPadding
             ) {
-                Text(EigeneWeckerTexte.menueKnopf(ohneSchicht, gewaehlt))
+                Text(
+                    text = EigeneWeckerTexte.menueKnopf(ohneSchicht, gewaehlt),
+                    style = if (breit) {
+                        LocalTextStyle.current.copy(
+                            lineBreak = LineBreak(
+                                strategy = LineBreak.Strategy.Balanced,
+                                strictness = LineBreak.Strictness.Default,
+                                wordBreak = LineBreak.WordBreak.Default
+                            )
+                        )
+                    } else {
+                        LocalTextStyle.current
+                    }
+                )
             }
             DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
                 angebotene.forEach { typ ->

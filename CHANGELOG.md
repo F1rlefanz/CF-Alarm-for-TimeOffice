@@ -27,7 +27,27 @@ Schreibkonventionen (der Generator verlässt sich darauf):
 - `### 🐛 Behoben` — Rubrik, mit Emoji wie bisher.
 - `- **Kurzfassung:** Erklärung` — ein Eintrag.
 
-## 🆕 Version 1.61.0 (Aktuell – interne Alpha)
+## 🆕 Version 1.62.0 (Aktuell – interne Alpha)
+
+**Stand:** Januar 2027
+
+_Der Bereich „Wecker“ ist neu geordnet: Du kannst eigene Wecker ganz ohne Schicht stellen – einmalig oder wiederkehrend, mit eigenem Dimmen, „Nicht stören“ und Licht –, und deine Tage stehen als Bänder da, die zeigen, was wirklich passiert._
+
+### ✨ Neu
+
+- **Bereich „Wecker“ neu geordnet:** Von oben stehen jetzt „Manueller Wecker“, „Dienst fällt aus“, „Wie der Wecker klingt“ und „Automatische Alarme“, darunter deine gestellten Wecker.
+- **Eigene Wecker ohne Schicht:** Im Blatt „Manueller Alarm“ wählst du ganz unten „Ohne Schicht – eigene Einstellungen“. So stellst du Wecker einmalig an einem Datum oder wiederkehrend an den Wochentagen, die du wählst, mit eigenem Namen und auf Wunsch stumm. Die Karte „Manueller Wecker“ listet sie mit Schalter zum Ein- und Ausschalten und „Löschen“. In der Wecker-Liste und unter „Nächster Wecker“ tragen sie den Hinweis „von dir gestellt“, und an einem freigegebenen Tag klingeln sie weiter. Solange ein manueller Wecker mit Schicht gestellt ist, steht „Ohne Schicht“ erst nach dessen Löschen zur Wahl.
+- **Eine Seite je eigenem Wecker:** „Einstellen“ bei einem eigenen Wecker öffnet seine Seite. Dort änderst du Name, Termin, Weckzeit und „Stummer Wecker“, stellst „Bildschirm dimmen“ mit eigenen Fenstern und „Nicht stören“ ein und legst unter „Licht (Hue)“ eigene Lichtregeln an. Ein eigener Wecker schaltet nur sein eigenes Licht, auch als stummer Lichtwecker, nie das Licht eines gleichnamigen Schichttyps.
+- **Manueller Alarm mit Schicht:** Die Schicht wählst du jetzt in einem Aufklappmenü. Es zeigt alle Schichttypen, deren Wecker an ist, darunter stehen die Weckzeit und was der Wecker vom Typ übernimmt. Vorausgewählt ist nichts.
+- **„Dienst fällt aus“ als Monatskalender:** Unter jeder Tageszahl steht der Code deines Dienstes (z. B. F, N, IMCF), soweit die App den Termin schon geladen hat. Du tippst den ersten und den letzten Tag an (bis zu 31 Tage), Tage in der Vergangenheit sind gesperrt, mit den Pfeilen blätterst du in andere Monate.
+- **Deine Tage als Bänder:** „Gestellte Wecker“ zeigt jeden Tag als Karte mit Kalender-Code, Datum und Dienst. Ein Band von 0 bis 24 Uhr zeigt, was an dem Tag passiert: Eintrag im Kalender, Dimmen, „Nicht stören“, Licht, bei Rufbereitschaft die stündliche Kalender-Abfrage – und der Wecker als roter Strich. Wollen zwei Tage dieselbe Nacht dimmen, ist die Stelle rot umrandet und ein Satz erklärt, was gilt.
+- **Tag aufklappen:** Ein Tipp auf einen Tag klappt ihn direkt auf der Karte auf. Du siehst, was an dem Tag passiert, kannst einen freigegebenen Tag zurücknehmen und kommst mit „Typ … einstellen“ zur Seite des Typs.
+
+### 🐛 Behoben
+
+- **„Nicht wecken“ trifft nur den gewählten Wecker:** „Nicht wecken“ auf einem von Hand gestellten Wecker lässt einen Dienst-Wecker zur selben Uhrzeit jetzt klingeln.
+
+## Version 1.61.0
 
 **Stand:** Dezember 2026
 

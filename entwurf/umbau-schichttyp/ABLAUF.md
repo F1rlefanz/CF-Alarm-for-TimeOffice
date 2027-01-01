@@ -179,8 +179,10 @@ Git erlaubt einen Branch nur in einem Worktree: **solange der Runner läuft, wir
 Hauptbaum nicht ausgecheckt** (der Runner prüft `git worktree list` vor dem Abschluss).
 
 **Start und Wiederaufnahme sind derselbe Befehl.** Weil der Zustand in GitHub liegt, braucht der
-Runner kein Gedächtnis: nach PC-Neustart, Absturz oder Limit einfach erneut starten. Als Sicherheitsnetz
-startet eine Windows-Aufgabe ihn stündlich, falls er nicht läuft.
+Runner kein Gedächtnis: nach PC-Neustart, Absturz oder Limit einfach erneut starten. Eine stündliche
+Windows-Aufgabe gibt es bewusst nicht (Eigentümer, 30.12.2026): Der Runner läuft nur auf seinen Start hin.
+Einmal gestartet, hält ihn ein Fehler nicht mehr an: Der Grund steht in `STATUS.txt`, nach 60 s macht er
+weiter, erst fünf Fehler binnen einer Stunde beenden ihn. `-BisEtappe n` hält nach Etappe n an.
 
 **Parallel:** Mit `-Parallel 2` laufen zwei Pakete gleichzeitig, aber nur, wenn ihre Dateilisten sich
 nicht überschneiden und höchstens eines den Emulator braucht. Empfehlung: Etappe 0 und 1 einzeln,

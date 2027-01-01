@@ -6,13 +6,14 @@
 # - Etappen-Abschluss nur, wenn kein Paket der Etappe mehr offen ist.
 # - Nur emulator-5554. Das Fairphone wird nie angesprochen.
 #
-# Aufruf:  powershell -ExecutionPolicy Bypass -File tools\umbau\runner.ps1 [-DryRun] [-WochenReserve 1]
+# Aufruf:  powershell -ExecutionPolicy Bypass -File tools\umbau\runner.ps1 [-DryRun] [-WochenReserve 1] [-BisEtappe 6]
+#   -BisEtappe n  haelt an, sobald Etappe n geschlossen ist (Standard: laeuft durch).
 #   -DryRun  zeigt nur, was als Naechstes passieren wuerde, und beendet sich (kein Agent, keine Labels).
 # Notbremse: Label "umbau-pause" am Epic oder Datei ..Projektdateien\umbau\STOP.
 #
 # Bewusst nur ASCII: Windows PowerShell 5.1 liest UTF-8 ohne BOM falsch.
 
-param([switch]$DryRun, [double]$WochenReserve = 0.9)
+param([switch]$DryRun, [double]$WochenReserve = 0.9, [int]$BisEtappe = 99)
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 # Der Auftrag geht per Standardeingabe an claude (siehe StarteClaude); ohne UTF-8 hier wuerde
@@ -57,6 +58,20 @@ function Anhaengen([string]$pfad, [string]$zeile) {
         } catch { Start-Sleep -Milliseconds 300 }
     }
     Write-Host "WARNUNG: $pfad nicht schreibbar"
+}
+
+function Zustand([string]$pfad, [string]$wert) {
+    # Der Waechter-Job liest diese Datei, waehrend der Runner sie bei jeder Zeile schreibt. Set-Content
+    # wirft dabei eine Ausnahme ("von einem anderen Prozess verwendet"), und die beendete am 31.12.2026
+    # um 15:57 den ganzen Runner ohne Meldung in STATUS.txt (nachgestellt 01.01.2027). Deshalb geteilter
+    # Zugriff und nie eine Ausnahme: eine verpasste Zeile ist harmlos, die naechste schreibt neu.
+    for ($v = 0; $v -lt 10; $v++) {
+        try {
+            $fs = [System.IO.File]::Open($pfad, 'Create', 'Write', 'ReadWrite,Delete')
+            try { $b = [System.Text.Encoding]::ASCII.GetBytes("$wert`r`n"); $fs.Write($b, 0, $b.Length) } finally { $fs.Close() }
+            return
+        } catch { Start-Sleep -Milliseconds 50 }
+    }
 }
 
 function Log([string]$text) {
@@ -224,7 +239,7 @@ function StarteClaude([string]$goal, [string]$model, [int]$cap, [string]$cwd, [s
     $zustand = Join-Path $Logs "$logName.zustand"
     $offen = New-Object System.Collections.Generic.HashSet[string]
     $fertigGemeldet = $false
-    Set-Content -Path $zustand -Value 'laeuft' -Encoding ASCII
+    Zustand $zustand 'laeuft'
     $waechter = Start-Job -ArgumentList $zustand, $PID -ScriptBlock {
         param($datei, $eltern)
         while (Test-Path $datei) {
@@ -235,7 +250,7 @@ function StarteClaude([string]$goal, [string]$model, [int]$cap, [string]$cwd, [s
             if ($alter -lt 180) { continue }
             Get-CimInstance Win32_Process -Filter "ParentProcessId = $eltern AND Name = 'claude.exe'" |
                 ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Set-Content -Path $datei -Value 'beendet' -Encoding ASCII
+            Set-Content -Path $datei -Value 'beendet' -Encoding ASCII -ErrorAction SilentlyContinue
         }
     }
     try {
@@ -260,7 +275,7 @@ function StarteClaude([string]$goal, [string]$model, [int]$cap, [string]$cwd, [s
             $rest.Add($z); if ($rest.Count -gt 40) { $rest.RemoveAt(0) }
             # Jede Zeile setzt die Uhr des Waechters zurueck; 'still' nur nach Ergebnis ohne offene Aufgabe.
             $neu = if ($fertigGemeldet -and $offen.Count -eq 0) { 'still' } else { 'laeuft' }
-            Set-Content -Path $zustand -Value $neu -Encoding ASCII
+            Zustand $zustand $neu
         }
     } finally {
         Pop-Location
@@ -379,128 +394,156 @@ if (-not $DryRun) { Set-Content -Path $Lock -Value $PID }
 
 try {
     Log "Runner gestartet$(if ($DryRun) { ' (DryRun)' })"
+    $sauber = $false; $fehler = 0; $letzter = Get-Date
     while ($true) {
-        if (Test-Path $StopFile) { Log 'STOP-Datei gefunden - Ende'; break }
-        # Reserve fuer den Eigentuemer: ab 90 % Wochenverbrauch Pause bis zum Wochen-Reset (17.10.2026).
-        if ($script:Woche -and $script:Woche.utilization -ge $WochenReserve) {
-            $ziel = [DateTimeOffset]::FromUnixTimeSeconds([long]$script:Woche.resetsAt).LocalDateTime.AddMinutes(2)
-            Log "Wochenkontingent bei $([math]::Round($script:Woche.utilization * 100)) % - Pause bis $(Get-Date $ziel -Format 'ddd dd.MM. HH:mm')"
-            if ($DryRun) { break }
-            Start-Sleep -Seconds ([math]::Max(60, ($ziel - (Get-Date)).TotalSeconds))
-            $script:Woche = $null
-            continue
-        }
-        $alle = Issues
-        $epic = $alle | Where-Object { $_.L -contains 'epic' } | Select-Object -First 1
-        if (-not $epic) { Log 'Kein offenes Epic (Label epic) - Ende'; break }
-        if ($epic.L -contains 'umbau-pause') { Log 'Label umbau-pause am Epic - Ende'; break }
+        try {
+            while ($true) {
+                if (Test-Path $StopFile) { Log 'STOP-Datei gefunden - Ende'; break }
+                # Reserve fuer den Eigentuemer: ab 90 % Wochenverbrauch Pause bis zum Wochen-Reset (17.10.2026).
+                if ($script:Woche -and $script:Woche.utilization -ge $WochenReserve) {
+                    $ziel = [DateTimeOffset]::FromUnixTimeSeconds([long]$script:Woche.resetsAt).LocalDateTime.AddMinutes(2)
+                    Log "Wochenkontingent bei $([math]::Round($script:Woche.utilization * 100)) % - Pause bis $(Get-Date $ziel -Format 'ddd dd.MM. HH:mm')"
+                    if ($DryRun) { break }
+                    Start-Sleep -Seconds ([math]::Max(60, ($ziel - (Get-Date)).TotalSeconds))
+                    $script:Woche = $null
+                    continue
+                }
+                $alle = Issues
+                $epic = $alle | Where-Object { $_.L -contains 'epic' } | Select-Object -First 1
+                if (-not $epic) { Log 'Kein offenes Epic (Label epic) - Ende'; break }
+                if ($epic.L -contains 'umbau-pause') { Log 'Label umbau-pause am Epic - Ende'; break }
 
-        $etappen = @($alle | Where-Object { $_.L -contains 'etappe' } | Sort-Object { Etappe $_ })
-        if ($etappen.Count -eq 0) { Log 'Keine Etappe mehr offen - Umbau fertig'; Kommentar $epic.number 'Runner: alle Etappen geschlossen.'; break }
-        $et = $etappen[0]; $n = Etappe $et
-        if ($SkillEtappen -contains $n -and -not ($epic.L -contains "skills-bereit-$n")) {
-            Log "Etappe $n wartet auf Label skills-bereit-$n am Epic (Eigentuemer-Schritt) - Ende"; break
-        }
-        $pakete = @($alle | Where-Object { ($_.L -contains 'paket') -and ((Etappe $_) -eq $n) })
-        if (@($pakete | Where-Object { $_.L -contains 'blockiert' }).Count -ge 2) {
-            Log "Etappe $n hat zwei blockierte Pakete - die Spec ist das Problem. Ende"
-            Kommentar $epic.number "Runner gestoppt: in Etappe $n sind zwei Pakete blockiert. Bitte ansehen."
-            break
-        }
+                $etappen = @($alle | Where-Object { $_.L -contains 'etappe' } | Sort-Object { Etappe $_ })
+                if ($etappen.Count -eq 0) { Log 'Keine Etappe mehr offen - Umbau fertig'; Kommentar $epic.number 'Runner: alle Etappen geschlossen.'; break }
+                $et = $etappen[0]; $n = Etappe $et
+                if ($n -gt $BisEtappe) { Log "Etappe $BisEtappe ist fertig, weiter war nicht verlangt (-BisEtappe) - Ende"; break }
+                if ($SkillEtappen -contains $n -and -not ($epic.L -contains "skills-bereit-$n")) {
+                    Log "Etappe $n wartet auf Label skills-bereit-$n am Epic (Eigentuemer-Schritt) - Ende"; break
+                }
+                $pakete = @($alle | Where-Object { ($_.L -contains 'paket') -and ((Etappe $_) -eq $n) })
+                if (@($pakete | Where-Object { $_.L -contains 'blockiert' }).Count -ge 2) {
+                    Log "Etappe $n hat zwei blockierte Pakete - die Spec ist das Problem. Ende"
+                    Kommentar $epic.number "Runner gestoppt: in Etappe $n sind zwei Pakete blockiert. Bitte ansehen."
+                    break
+                }
 
-        # Offene Betreuer-Fragen zuerst: ohne Entscheidung kaeme das Paket nicht weiter.
-        $frage = $pakete | Where-Object { $_.L -contains 'braucht-betreuer' } | Sort-Object number | Select-Object -First 1
-        if ($frage) {
-            if ($DryRun) { Log "DRYRUN: Betreuer entscheidet #$($frage.number)"; break }
-            BetreuerEntscheidung $frage
-            continue
-        }
+                # Offene Betreuer-Fragen zuerst: ohne Entscheidung kaeme das Paket nicht weiter.
+                $frage = $pakete | Where-Object { $_.L -contains 'braucht-betreuer' } | Sort-Object number | Select-Object -First 1
+                if ($frage) {
+                    if ($DryRun) { Log "DRYRUN: Betreuer entscheidet #$($frage.number)"; break }
+                    BetreuerEntscheidung $frage
+                    continue
+                }
 
-        # Absturzreste zuerst, dann freie Pakete
-        $kandidat = $pakete | Where-Object { $_.L -contains 'in-arbeit' } | Sort-Object number | Select-Object -First 1
-        if (-not $kandidat) {
-            $kandidat = $pakete | Where-Object { ($_.L -contains 'bereit') -and -not ($_.L -contains 'blockiert') } |
-                Where-Object { $frei = $true; foreach ($b in (Blocker $_)) { if (-not (IstZu $b)) { $frei = $false } }; $frei } |
-                Sort-Object number | Select-Object -First 1
-        }
+                # Absturzreste zuerst, dann freie Pakete
+                $kandidat = $pakete | Where-Object { $_.L -contains 'in-arbeit' } | Sort-Object number | Select-Object -First 1
+                if (-not $kandidat) {
+                    $kandidat = $pakete | Where-Object { ($_.L -contains 'bereit') -and -not ($_.L -contains 'blockiert') } |
+                        Where-Object { $frei = $true; foreach ($b in (Blocker $_)) { if (-not (IstZu $b)) { $frei = $false } }; $frei } |
+                        Sort-Object number | Select-Object -First 1
+                }
 
-        if (-not $kandidat) {
-            if ($pakete.Count -eq 0 -and -not ($et.L -contains 'geschnitten')) {
-                Log "Etappe ${n}: noch keine Pakete - Betreuer schneidet"
+                if (-not $kandidat) {
+                    if ($pakete.Count -eq 0 -and -not ($et.L -contains 'geschnitten')) {
+                        Log "Etappe ${n}: noch keine Pakete - Betreuer schneidet"
+                        if ($DryRun) { break }
+                        $out = StarteClaude (EtappeZiel $n $et 'schneiden') 'claude-opus-5-5' 40 $Root "etappe-$n-schneiden"
+                        if (LimitWarten $out) { continue }
+                        Label $et.number @('geschnitten') @()
+                        continue
+                    }
+                    if ($pakete.Count -gt 0) {
+                        Log "Etappe ${n}: $($pakete.Count) Pakete offen, aber keins waehlbar - Ende"
+                        Kommentar $epic.number "Runner gestoppt: Etappe $n hat offene Pakete ($(($pakete | ForEach-Object { '#' + $_.number }) -join ', ')), aber keins ist waehlbar."
+                        break
+                    }
+                    $versuch = if ($et.L -contains 'abschluss-1') { 2 } else { 1 }
+                    if ($et.L -contains 'abschluss-2') { Log "Etappe ${n}: Abschluss zweimal gescheitert - Ende"; break }
+                    if (FremdesGeraet) { Log 'Fremdes Geraet am Kabel - Abschluss wartet 10 min'; if ($DryRun) { break }; Start-Sleep 600; continue }
+                    Log "Etappe ${n}: Abschluss, Versuch $versuch"
+                    if ($DryRun) { break }
+                    if (-not (EmulatorBereit)) { Kommentar $epic.number "Runner gestoppt: der Emulator ist nicht verfuegbar (siehe STATUS.txt)."; break }
+                    Worktree 'integration' $Integration 'origin/main' | Out-Null
+                    Worktree 'main' 'main' 'origin/main' | Out-Null
+                    Label $et.number @("abschluss-$versuch") @()
+                    $script:Abschluss = @($et.number, "abschluss-$versuch")
+                    $out = StarteClaude (EtappeZiel $n $et 'abschluss') 'claude-opus-5-5' 80 $Root "etappe-$n-abschluss-$versuch"
+                    $script:Abschluss = $null
+                    if (LimitWarten $out) { Label $et.number @() @("abschluss-$versuch"); continue }
+                    continue
+                }
+
+                $nr = $kandidat.number
+                if (-not ($kandidat.L -contains 'ohne-geraet') -and (FremdesGeraet)) {
+                    Log "#${nr}: fremdes Geraet am Kabel - warte 10 min"; if ($DryRun) { break }; Start-Sleep 600; continue
+                }
+                $lauf = if ($kandidat.L -contains 'lauf-2') { 2 } elseif ($kandidat.L -contains 'lauf-1') { if ($kandidat.L -contains 'in-arbeit') { 1 } else { 2 } } else { 1 }
+                $cap = 60; foreach ($k in $Caps.Keys) { if ($kandidat.L -contains $k) { $cap = $Caps[$k] } }
+                $model = if ($kandidat.L -contains 'risiko-hoch') { 'claude-opus-5-5' } else { 'claude-sonnet-5-5' }
+                $slug = ($kandidat.title.ToLower() -replace '[^a-z0-9]+', '-').Trim('-'); if ($slug.Length -gt 30) { $slug = $slug.Substring(0, 30).Trim('-') }
+                $branch = "feature/umbau-$nr-$slug"
+                Log "#${nr} Lauf $lauf ($model, Cap $cap): $($kandidat.title)"
                 if ($DryRun) { break }
-                $out = StarteClaude (EtappeZiel $n $et 'schneiden') 'claude-opus-5-5' 40 $Root "etappe-$n-schneiden"
+
+                # Pakete mit ohne-geraet brauchen keinen Emulator (und laufen auch, wenn er fehlt).
+                if (-not ($kandidat.L -contains 'ohne-geraet') -and -not (EmulatorBereit)) { Kommentar $epic.number "Runner gestoppt: der Emulator ist nicht verfuegbar (siehe STATUS.txt)."; break }
+                Worktree 'integration' $Integration 'origin/main' | Out-Null
+                $wt = Worktree "$nr" $branch "origin/$Integration"
+                Label $nr @('in-arbeit', "lauf-$lauf") @('bereit')
+                Push-Location $wt; try { & .\gradlew.bat testDebugUnitTest compileDebugAndroidTestKotlin lintDebug -q *> (Join-Path $Logs "vorwaermen-$nr.log") } catch {} finally { Pop-Location }
+
+                $out = StarteClaude (PaketZiel $kandidat $lauf $cap $branch) $model $cap $wt "paket-$nr-lauf$lauf"
                 if (LimitWarten $out) { continue }
-                Label $et.number @('geschnitten') @()
-                continue
+
+                if (IstZu $nr) {
+                    Log "#${nr}: fertig"
+                    git -C $Root worktree remove --force $wt 2>$null
+                    continue
+                }
+                if ((LabelsVon $nr) -contains 'braucht-betreuer') {
+                    Label $nr @('bereit') @('in-arbeit', "lauf-$lauf")
+                    Log "#${nr}: Lauf $lauf wartet auf eine Betreuer-Entscheidung (zaehlt nicht als Lauf)"
+                    continue
+                }
+                $commits = (git -C $wt log --oneline -5 2>$null | Out-String)
+                # Lesbar fuer den naechsten Lauf und fuer Menschen: Grund, Commits, letzte Schritte aus dem
+                # Live-Log - nicht das rohe Ergebnis-JSON (16.10.2026, #170).
+                $grund = try { ($out | ConvertFrom-Json).subtype } catch { 'unbekannt' }
+                $live = Join-Path $Logs "paket-$nr-lauf$lauf.log"
+                $ende = if (Test-Path $live) { (Get-Content $live -Tail 15 -Encoding UTF8) -join "`n" } else { ($out -split "`n" | Select-Object -Last 15) -join "`n" }
+                $z = '```'
+                Kommentar $nr "Runner: Lauf $lauf endete ohne Abschluss ($grund).`n`nLetzte Commits auf ${branch}:`n$z`n$commits$z`n`nLetzte Schritte:`n$z`n$ende`n$z"
+                if ($lauf -ge 2) {
+                    Label $nr @('blockiert') @('in-arbeit')
+                    Log "#${nr}: nach 2 Laeufen blockiert"
+                } else {
+                    Label $nr @('bereit') @('in-arbeit')
+                    Log "#${nr}: Lauf 1 ohne Abschluss - zweiter Lauf folgt"
+                }
             }
-            if ($pakete.Count -gt 0) {
-                Log "Etappe ${n}: $($pakete.Count) Pakete offen, aber keins waehlbar - Ende"
-                Kommentar $epic.number "Runner gestoppt: Etappe $n hat offene Pakete ($(($pakete | ForEach-Object { '#' + $_.number }) -join ', ')), aber keins ist waehlbar."
-                break
+            $sauber = $true
+            break
+        } catch {
+            # Nie stumm enden: Grund ins Protokoll, eigene Reste beenden, weitermachen. Erst 5 Fehler
+            # binnen einer Stunde halten den Runner an - dann mit Kommentar am Epic.
+            if (((Get-Date) - $letzter).TotalMinutes -gt 60) { $fehler = 0 }
+            $fehler++; $letzter = Get-Date
+            Log "FEHLER $fehler/5: $(Kurz "$($_.Exception.Message)" 300) (runner.ps1:$($_.InvocationInfo.ScriptLineNumber))"
+            if ($DryRun) { $sauber = $true; break }
+            Get-CimInstance Win32_Process -Filter "ParentProcessId = $PID AND Name = 'claude.exe'" -ErrorAction SilentlyContinue |
+                ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            # Ein vom Runner abgebrochener Abschluss zaehlt nicht als Versuch.
+            if ($script:Abschluss) { try { Label $script:Abschluss[0] @() @($script:Abschluss[1]); $script:Abschluss = $null } catch {} }
+            if ($fehler -ge 5) {
+                Log 'Fuenf Fehler binnen einer Stunde - Ende'
+                try { if ($epic) { Kommentar $epic.number 'Runner gestoppt: fuenf Fehler binnen einer Stunde (siehe STATUS.txt).' } } catch {}
+                $sauber = $true; break
             }
-            $versuch = if ($et.L -contains 'abschluss-1') { 2 } else { 1 }
-            if ($et.L -contains 'abschluss-2') { Log "Etappe ${n}: Abschluss zweimal gescheitert - Ende"; break }
-            if (FremdesGeraet) { Log 'Fremdes Geraet am Kabel - Abschluss wartet 10 min'; if ($DryRun) { break }; Start-Sleep 600; continue }
-            Log "Etappe ${n}: Abschluss, Versuch $versuch"
-            if ($DryRun) { break }
-            if (-not (EmulatorBereit)) { Kommentar $epic.number "Runner gestoppt: der Emulator ist nicht verfuegbar (siehe STATUS.txt)."; break }
-            Worktree 'integration' $Integration 'origin/main' | Out-Null
-            Worktree 'main' 'main' 'origin/main' | Out-Null
-            Label $et.number @("abschluss-$versuch") @()
-            $out = StarteClaude (EtappeZiel $n $et 'abschluss') 'claude-opus-5-5' 80 $Root "etappe-$n-abschluss-$versuch"
-            if (LimitWarten $out) { Label $et.number @() @("abschluss-$versuch"); continue }
-            continue
-        }
-
-        $nr = $kandidat.number
-        if (-not ($kandidat.L -contains 'ohne-geraet') -and (FremdesGeraet)) {
-            Log "#${nr}: fremdes Geraet am Kabel - warte 10 min"; if ($DryRun) { break }; Start-Sleep 600; continue
-        }
-        $lauf = if ($kandidat.L -contains 'lauf-2') { 2 } elseif ($kandidat.L -contains 'lauf-1') { if ($kandidat.L -contains 'in-arbeit') { 1 } else { 2 } } else { 1 }
-        $cap = 60; foreach ($k in $Caps.Keys) { if ($kandidat.L -contains $k) { $cap = $Caps[$k] } }
-        $model = if ($kandidat.L -contains 'risiko-hoch') { 'claude-opus-5-5' } else { 'claude-sonnet-5-5' }
-        $slug = ($kandidat.title.ToLower() -replace '[^a-z0-9]+', '-').Trim('-'); if ($slug.Length -gt 30) { $slug = $slug.Substring(0, 30).Trim('-') }
-        $branch = "feature/umbau-$nr-$slug"
-        Log "#${nr} Lauf $lauf ($model, Cap $cap): $($kandidat.title)"
-        if ($DryRun) { break }
-
-        # Pakete mit ohne-geraet brauchen keinen Emulator (und laufen auch, wenn er fehlt).
-        if (-not ($kandidat.L -contains 'ohne-geraet') -and -not (EmulatorBereit)) { Kommentar $epic.number "Runner gestoppt: der Emulator ist nicht verfuegbar (siehe STATUS.txt)."; break }
-        Worktree 'integration' $Integration 'origin/main' | Out-Null
-        $wt = Worktree "$nr" $branch "origin/$Integration"
-        Label $nr @('in-arbeit', "lauf-$lauf") @('bereit')
-        Push-Location $wt; try { & .\gradlew.bat testDebugUnitTest compileDebugAndroidTestKotlin lintDebug -q *> (Join-Path $Logs "vorwaermen-$nr.log") } catch {} finally { Pop-Location }
-
-        $out = StarteClaude (PaketZiel $kandidat $lauf $cap $branch) $model $cap $wt "paket-$nr-lauf$lauf"
-        if (LimitWarten $out) { continue }
-
-        if (IstZu $nr) {
-            Log "#${nr}: fertig"
-            git -C $Root worktree remove --force $wt 2>$null
-            continue
-        }
-        if ((LabelsVon $nr) -contains 'braucht-betreuer') {
-            Label $nr @('bereit') @('in-arbeit', "lauf-$lauf")
-            Log "#${nr}: Lauf $lauf wartet auf eine Betreuer-Entscheidung (zaehlt nicht als Lauf)"
-            continue
-        }
-        $commits = (git -C $wt log --oneline -5 2>$null | Out-String)
-        # Lesbar fuer den naechsten Lauf und fuer Menschen: Grund, Commits, letzte Schritte aus dem
-        # Live-Log - nicht das rohe Ergebnis-JSON (16.10.2026, #170).
-        $grund = try { ($out | ConvertFrom-Json).subtype } catch { 'unbekannt' }
-        $live = Join-Path $Logs "paket-$nr-lauf$lauf.log"
-        $ende = if (Test-Path $live) { (Get-Content $live -Tail 15 -Encoding UTF8) -join "`n" } else { ($out -split "`n" | Select-Object -Last 15) -join "`n" }
-        $z = '```'
-        Kommentar $nr "Runner: Lauf $lauf endete ohne Abschluss ($grund).`n`nLetzte Commits auf ${branch}:`n$z`n$commits$z`n`nLetzte Schritte:`n$z`n$ende`n$z"
-        if ($lauf -ge 2) {
-            Label $nr @('blockiert') @('in-arbeit')
-            Log "#${nr}: nach 2 Laeufen blockiert"
-        } else {
-            Label $nr @('bereit') @('in-arbeit')
-            Log "#${nr}: Lauf 1 ohne Abschluss - zweiter Lauf folgt"
+            Start-Sleep -Seconds 60
         }
     }
 } finally {
     if (-not $DryRun -and (Test-Path $Lock) -and ((Get-Content $Lock) -eq "$PID")) { Remove-Item $Lock -Force }
+    if (-not $sauber) { Log 'ABGEBROCHEN von aussen (Strg+C oder Stop) - kein Fehler im Ablauf' }
     Log 'Runner beendet'
 }

@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.ActionType
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueLight
 import com.github.f1rlefanz.cf_alarmfortimeoffice.hue.data.HueLightAction
@@ -28,7 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -55,7 +59,20 @@ internal class EchteSchichtKonfiguration(ordner: File) {
     }
     val repo = ShiftConfigRepository(store, entsperrt = { true })
 
-    fun schliessen() = scope.cancel()
+    private val viewModels = mutableListOf<ViewModel>()
+
+    /** Ein ViewModel, das auf diesem Store arbeitet: [schliessen] beendet es mit. */
+    fun <T : ViewModel> merke(viewModel: T): T = viewModel.also { viewModels += it }
+
+    /**
+     * Erst die ViewModels beenden UND abwarten, dann den Store: nach einem Speichern liest das HueViewModel
+     * die Regeln im Hintergrund nach. Lief das beim `Dispatchers.resetMain()` noch, scheiterte ein fremder
+     * Test danach mit `UncaughtExceptionsBeforeTest` (1.62.0, 01.01.2027 - nur auf dem CI-Runner).
+     */
+    fun schliessen() {
+        runBlocking { viewModels.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } }
+        scope.cancel()
+    }
 }
 
 /**

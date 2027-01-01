@@ -491,7 +491,7 @@ class HueRuleFormStateTest {
             konfiguration.repo.saveShiftConfig(
                 ShiftConfig(definitions = listOf(typ("f", "Frühdienst"), typ("s", "Spätdienst")))
             ).getOrThrow()
-            val viewModel = viewModelAn(konfiguration.repo)
+            val viewModel = konfiguration.merke(viewModelAn(konfiguration.repo))
             val spaet = konfiguration.repo.getCurrentShiftConfig().getOrThrow().definitions[1]
 
             // Wie der Editor: Vorbelegung, Ziel waehlen, mit dem Typ lesen, speichern - zweimal mit derselben id.

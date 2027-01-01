@@ -209,7 +209,7 @@ class TypSeiteEntwurfTest {
                     )
                 )
             )
-            val viewModel = hueViewModelAn(konfiguration.repo)
+            val viewModel = hueViewModelAn(konfiguration)
             viewModel.fuehreAus { speichereRegelAmTyp(regel) {} }
             assertNull(viewModel.uiState.value.error)
 

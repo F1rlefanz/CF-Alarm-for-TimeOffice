@@ -59,7 +59,8 @@ private fun regelUseCase(repo: IShiftConfigRepository) = HueRuleUseCase(
 )
 
 /** Das echte ViewModel darueber - der Weg, den Schalter, Entfernen und Editor der Typ-Seite nehmen. */
-internal fun hueViewModelAn(repo: IShiftConfigRepository): HueViewModel {
+internal fun hueViewModelAn(konfiguration: EchteSchichtKonfiguration): HueViewModel {
+    val repo = konfiguration.repo
     val bridge = mock<IHueBridgeUseCase>()
     whenever(bridge.getDiscoveryStatus()).thenReturn(emptyFlow())
     bridge.stub { on { getBridgeConnectionInfo() } doReturn Result.success(BridgeConnectionInfo(isConnected = false)) }
@@ -69,10 +70,10 @@ internal fun hueViewModelAn(repo: IShiftConfigRepository): HueViewModel {
         )
     }
     val wecker = mock<IAlarmUseCase> { on { activeAlarms } doReturn MutableStateFlow(emptyList<AlarmInfo>()) }
-    return HueViewModel(
+    return konfiguration.merke(HueViewModel(
         bridge, mock<IHueLightUseCase>(), regelUseCase(repo), verbindung, mock<HueSmartScheduler>(), wecker,
         mock<ITageslichtRepository>()
-    )
+    ))
 }
 
 /** Fuehrt eine Regel-Aktion aus und wartet, bis sie durch ist. */
@@ -165,7 +166,7 @@ class LichtAbschnittTest {
                     )
                 )
             ).getOrThrow()
-            val viewModel = hueViewModelAn(konfiguration.repo)
+            val viewModel = hueViewModelAn(konfiguration)
             suspend fun gespeichert() = konfiguration.repo.getCurrentShiftConfig().getOrThrow()
             val vorher = gespeichert()
             val kopie = karte(vorher, "f").zeilen.first().regel
@@ -200,7 +201,7 @@ class LichtAbschnittTest {
         val konfiguration = EchteSchichtKonfiguration(ordner.newFolder())
         try {
             konfiguration.repo.saveShiftConfig(ShiftConfig(definitions = listOf(typ("f", "Frühdienst")))).getOrThrow()
-            val viewModel = hueViewModelAn(konfiguration.repo)
+            val viewModel = hueViewModelAn(konfiguration)
             suspend fun gespeichert() = konfiguration.repo.getCurrentShiftConfig().getOrThrow()
 
             repeat(LichtAbschnittLogik.HOECHSTZAHL) { i ->
@@ -351,7 +352,7 @@ class LichtAbschnittTest {
                     )
                 )
             ).getOrThrow()
-            val viewModel = hueViewModelAn(konfiguration.repo)
+            val viewModel = hueViewModelAn(konfiguration)
             suspend fun gespeichert() = konfiguration.repo.getCurrentShiftConfig().getOrThrow()
 
             listOf("k" to "am-kranken", "i" to "am-ignorierten").forEach { (typId, regelId) ->
